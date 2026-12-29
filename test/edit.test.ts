@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { measure, meters, runSeconds } from '../src/calc';
-import { emptyProject, hasDuplicate, linesAt, makePoint, newLine, parseProject, removePoint, reverse, siblings } from '../src/edit';
+import { emptyProject, hasDuplicate, linesAt, makePoint, newLine, parseProject, removePoint, reverse, settleTransfers, siblings, toggleKind, toggleTransfer } from '../src/edit';
 import { nearestReal, REAL, suggestName } from '../src/real';
 import { build } from '../src/geo';
 import { SAMPLE } from '../src/sample';
@@ -15,6 +15,19 @@ describe('編集', () => {
 describe('保存データ', () => {
   it('書いて読むと同じ', () => { const p = { ...emptyProject(), lines: SAMPLE }; expect(parseProject(JSON.parse(JSON.stringify(p)))).toEqual(p); });
   it('壊れたデータは受け付けない', () => { for (const d of [null, {}, { version: 2, lines: [] }, { version: 1, lines: [{}] }, { version: 1, lines: [{ points: [{ lng: 'x', lat: 1 }] }] }]) expect(() => parseProject(d)).toThrow(); });
+});
+describe('つなぐ', () => {
+  const near = (n: string) => REAL.find(s => s.name === n)!;
+  it('乗換駅では全路線に効き、もう一度で外れる。保存しても残る', () => {
+    const { p, l } = make(), m = newLine(p), pt = l.points[1], c = near('乃木坂').code; m.points.push(makePoint(p, m, 'station', 0, 0, pt));
+    expect(toggleTransfer(p, pt, c)).toBe(true); expect(m.points[0].transfers).toEqual([c]); expect(makePoint(p, l, 'station', 0, 0, pt).transfers).toEqual([c]); expect(parseProject(JSON.parse(JSON.stringify(p)))).toEqual(p);
+    expect(toggleTransfer(p, m.points[0], c)).toBe(false); expect('transfers' in pt).toBe(false); toggleTransfer(p, pt, c); toggleKind(p, l.points[1]); expect('transfers' in pt).toBe(false);
+  });
+  it('遠くへ動かすと外れ、重ねた駅とのつながりは残さない', () => {
+    const { p, l } = make(), pt = l.points[1], a = near('乃木坂'), b = near('六本木'); pt.lng = a.lng; pt.lat = a.lat; pt.transfers = [a.code, b.code];
+    pt.linkedStationCode = a.code; expect(settleTransfers(p, pt)).toEqual([]); expect(pt.transfers).toEqual([b.code]); pt.lng += 0.1; expect(settleTransfers(p, pt)).toEqual(['六本木']); expect(pt.transfers).toBeUndefined();
+  });
+  it('壊れたつなぎ先は読み飛ばす', () => { const { p, l } = make(), d = JSON.parse(JSON.stringify(p)); d.lines[0].points[0].transfers = ['x', 5, 5, null]; d.lines[0].points[1].transfers = 'y'; const q = parseProject(d).lines[0].points; expect(q[0].transfers).toEqual([5]); expect('transfers' in q[1]).toBe(false); expect(l.points).toHaveLength(3); });
 });
 describe('計算', () => {
   it('東京駅〜新宿駅の直線距離は約6km', () => { expect(meters([139.7671, 35.6812], [139.7005, 35.6896])).toBeGreaterThan(6000); expect(meters([139.7671, 35.6812], [139.7005, 35.6896])).toBeLessThan(6150); });

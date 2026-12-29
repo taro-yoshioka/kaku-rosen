@@ -7,7 +7,7 @@ import { buildCost, DEFAULTS, potentials, range, simulate, type Area, type Stop 
 import known from './known-lines.json';
 
 const real = new Map(REAL.map(s => [s.code, s])), at = (c: number): [number, number] => [real.get(c)!.lng, real.get(c)!.lat];
-type Pt = { lng: number; lat: number; name: string; linkedStationCode?: number };
+type Pt = { lng: number; lat: number; name: string; linkedStationCode?: number; transfers?: number[] };
 const line = (pts: Pt[], style: LineStyle, structureToNext: Structure): Line => ({ id: 'x', name: 'x', color: '#000', style, loop: false, visible: true, points: pts.map((p, i) => ({ ...p, id: String(i), kind: 'station', structureToNext })) });
 const linked = (c: number): Pt => ({ lng: at(c)[0], lat: at(c)[1], name: real.get(c)!.name, linkedStationCode: c });
 const free = (lng: number, lat: number): Pt => ({ lng, lat, name: 'n' });
@@ -59,6 +59,22 @@ it('六本木一丁目など停まらない近くの駅からも移り、新駅�
   const l = line([c('東京'), c('溜池山王'), c('六本木'), free(139.7225, 35.6605), c('表参道'), c('渋谷')], 'jr', 'tunnel'), a = simulate(l, AREA, stopOf, { ...DEFAULTS, induce: 0 })!, b = simulate(l, AREA, stopOf, { ...DEFAULTS, induce: 1 })!;
   expect(a.moved.find(m => m.code === code('六本木一丁目', T))!.riders).toBeGreaterThan(500); expect(a.moved.reduce((t, m) => t + m.riders, 0)).toBeLessThan(a.riders * 2);
   expect(a.visit).toBeGreaterThan(1000); expect(b.visit).toBeGreaterThan(a.visit * 1.5); expect(b.riders).toBeGreaterThan(a.riders); expect(b.cost.total).toBe(a.cost.total);
+});
+it('新駅を実在の駅とつなぐと、その乗り換え客の分だけ利用者が増え、ほかの駅の利用者は減らない', () => {
+  const at = (a: string[], b: string[] = []) => line([c('東京'), c('溜池山王'), { ...c('六本木'), transfers: b.map(n => code(n, T)) }, { ...free(139.7225, 35.6605), transfers: a.map(n => code(n, T)) }, c('表参道'), c('渋谷')], 'jr', 'tunnel'), run = (l: Line, e = {}) => simulate(l, AREA, stopOf, DEFAULTS, e, STOPS)!;
+  const none = run(at([])), one = run(at(['乃木坂'])), two = run(at(['乃木坂', '広尾'])), sum = (r: typeof none) => r.joined.reduce((t, j) => t + j.riders, 0);
+  expect(none.joined).toEqual([]); expect(sum(one)).toBeGreaterThan(500); expect(one.riders - none.riders).toBeCloseTo(sum(one), 3); expect(two.riders - none.riders).toBeCloseTo(sum(two), 3); expect(sum(two)).toBeGreaterThan(sum(one));
+  one.stations.forEach((s, i) => expect(s.riders).toBeGreaterThanOrEqual(none.stations[i].riders)); expect(one.visit).toBeCloseTo(none.visit, 3); expect(one.bcr).toBeGreaterThanOrEqual(none.bcr); expect(one.cost.total).toBe(none.cost.total);
+  expect(one.stations.reduce((a, s) => a + s.riders, 0)).toBeCloseTo(one.riders * 2, 3);
+  // 路線が停まる駅・遠い駅・存在しない駅は数えない。実在の駅どうし（六本木と六本木一丁目）もつなげる
+  expect(run(at(['表参道', '横浜'])).riders).toBeCloseTo(none.riders, 6); const bad = at([]); bad.points[3].transfers = [-1]; expect(run(bad).riders).toBeCloseTo(none.riders, 6);
+  expect(run(at([], ['六本木一丁目'])).riders).toBeGreaterThan(none.riders + 500);
+  // 2つの駅から同じ駅につないでも、倍にはならない
+  expect(sum(run(at(['乃木坂'], ['乃木坂'])))).toBeLessThan(sum(one) * 1.4);
+});
+it('直通先を選んだ端の駅では、乗り換え客を二重に数えない', () => {
+  const l = (t?: number[]) => line([{ ...free(139.7655, 35.6775), ...(t ? { transfers: t } : {}) }, c('溜池山王'), c('渋谷')], 'jr', 'tunnel'), e = { start: side('東京', T, 'JR京葉線', '蘇我') }, code1 = [code('東京', T)];
+  expect(simulate(l(code1), AREA, stopOf, DEFAULTS, e, STOPS)!.riders).toBeCloseTo(simulate(l(), AREA, stopOf, DEFAULTS, e, STOPS)!.riders, 6); expect(simulate(l(code1), AREA, stopOf, DEFAULTS)!.joined[0].riders).toBeGreaterThan(1000);
 });
 it('建設費は構造ごとの距離と駅から決まり、前後で違う駅は高い方で数える', () => {
   const l = line([free(139.7, 35.7), free(139.72, 35.7), free(139.74, 35.7)], 'jr', 'ground'); l.points[1].structureToNext = 'tunnel';

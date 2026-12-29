@@ -1,5 +1,5 @@
 import { measure, meters, runSeconds, SPEED } from './calc';
-import type { Line, LineStyle, Structure } from './model';
+import { LINK, type Line, type LineStyle, type Structure } from './model';
 
 /** 500mメッシュ1つ。pop: 居住者、rail: そのうち鉄道で通勤・通学する人、emp: そこで働く人、edu: そのうち学校・学習支援（通学先の代わりの目安）、shop: そのうち宿泊・飲食・生活関連・娯楽（買い物や外食で来る人の目安） */
 export interface Cell { lng: number; lat: number; pop: number; rail: number; emp: number; edu: number; shop: number }
@@ -34,6 +34,8 @@ export interface Params {
 /** 徒歩圏の上限と、離れるほど利用しにくくなる度合い（m） */
 export const WALK = 1500, DECAY = 450;
 const pull = (d: number) => Math.exp(-d / DECAY);
+/** 道のりを歩く時間（分） */
+export const walkMinutes = (d: number) => (d * 1.25) / 80;
 
 /** 駅ごとの潜在的な乗降客数。各メッシュの人を、徒歩圏の全駅に近い順の重みで分ける */
 export function potentials(points: { lng: number; lat: number; code?: number }[], area: Area, p: Pick<Params, 'perPop' | 'perRail' | 'perEmp' | 'perEdu' | 'perShop'>) {
@@ -71,7 +73,7 @@ function rideMinutes(l: Line) {
   return (i: number, j: number) => { const [a, b] = i < j ? [i, j] : [j, i], one = sum(a, b); return (l.loop && legs.length === n ? Math.min(one, sum(b, a + n)) : one) / 60; };
 }
 
-export interface Result { riders: number; /** 近くの駅から歩いて移る人と、新駅の買い物・外食客（どちらも1日の乗り降り、内訳） */ moved: { code: number; to: string; riders: number }[]; visit: number; /** 直通先から乗り通す人（riders に含む） */ through: number; /** 駅間ごとの1日の通過人数（両方向） */ loads: { from: string; to: string; riders: number }[]; stations: { id: string; name: string; riders: number; linked: boolean }[]; diverted: number; saved: number; cost: ReturnType<typeof buildCost>; userBenefit: number; revenue: number; operating: number; benefitPV: number; costPV: number; bcr: number }
+export interface Result { riders: number; /** 近くの駅から歩いて移る人と、新駅の買い物・外食客（どちらも1日の乗り降り、内訳） */ moved: { code: number; to: string; riders: number }[]; /** 「つなぐ」でつないだ駅から乗り換えてくる人（1日の利用者。riders に含む） */ joined: { code: number; id: string; walk: number; riders: number }[]; visit: number; /** 直通先から乗り通す人（riders に含む） */ through: number; /** 駅間ごとの1日の通過人数（両方向） */ loads: { from: string; to: string; riders: number }[]; stations: { id: string; name: string; riders: number; linked: boolean }[]; diverted: number; saved: number; cost: ReturnType<typeof buildCost>; userBenefit: number; revenue: number; operating: number; benefitPV: number; costPV: number; bcr: number }
 /** 直通先。stops は端の駅に近い順の、直通先の沿線の駅。change はその駅での乗り換え時間（分、分かっているとき） */
 export interface Through { stops: Stop[]; change?: number }
 export interface Ends { start?: Through; end?: Through }
@@ -87,15 +89,26 @@ export function simulate(l: Line, area: Area, stopOf: (code: number | undefined)
   st.forEach((q, i) => { if (stopOf(q.linkedStationCode)) for (const s of area.stops(q.lng, q.lat, 1200)) { if (mine.has(s.code)) continue; const d = meters([q.lng, q.lat], [s.lng, s.lat]), old = from.get(s.code); if (!old || d < old.d) from.set(s.code, { i, d, s }); } });
   const part: { i: number; code: number; n: number }[] = [];
   for (const { i, d, s } of from.values()) { const n = ((s.riders ?? 0) / Math.max(1, s.lines)) * (pull(d) / (1 + pull(d))) * p.transferShare; nearby[i] += n; part.push({ i, code: s.code, n }); }
+  const last = st.length - 1, ended = st.map((_, i) => !l.loop && ((i === 0 && !!ends.start) || (i === last && !!ends.end)));
+  // 「つなぐ」でつないだ駅の乗り換え客。同じ駅のときの1路線分の取り分を、歩く距離で減らす。すでに数えた徒歩圏の人・近くの駅から移る人とは重ねない。
+  // 距離0なら、駅を実在の駅に重ねたときの1路線分とそろう。直通先を選んだ端の駅は、直通の方で数える
+  const ties = st.flatMap((q, i) => (ended[i] ? [] : [...new Set(q.transfers)].flatMap(code => { const s = mine.has(code) ? undefined : stopOf(code), d = s ? meters([q.lng, q.lat], [s.lng, s.lat]) : Infinity; return s && d <= LINK ? [{ i, s, d, w: pull(d), n: 0 }] : []; })));
+  for (const t of ties) {
+    const own = stopOf(st[t.i].linkedStationCode) ? part.find(m => m.i === t.i && m.code === t.s.code)?.n ?? 0 : pot[t.i].riders, sum = ties.filter(o => o.s === t.s).reduce((a, o) => a + o.w, 0);
+    t.n = t.w * Math.max(0, ((t.s.riders ?? 0) / (t.s.lines + 1)) * p.transferShare - t.w * own) * (t.w / sum); // 2つの駅から同じ駅につないだら分け合う
+  }
   const mass = st.map((q, i) => { const s = stopOf(q.linkedStationCode); if (s && !l.loop && ((i === 0 && ends.start) || (i === st.length - 1 && ends.end))) return Math.min(s.riders ?? 0, pot[i].riders); // 直通先の人は下で別に数える
     return !s ? pot[i].riders : (Math.max(s.riders ?? 0, pot[i].riders) / (s.lines + 1)) * p.transferShare + nearby[i]; });
   // 新駅の近くの人が、いま最寄りの駅まで余分にかけている時間。徒歩かバスの速い方で、手前に住む人もいるので6割とみる
   const access = st.map(q => { if (stopOf(q.linkedStationCode)) return 0; const near = area.stops(q.lng, q.lat, 5000).map(s => meters([s.lng, s.lat], [q.lng, q.lat])), d = near.length ? Math.min(...near) : 5000; return Math.min(d / 80, 6 + d / 200) * 0.6; });
   const boards = st.map(() => 0), legs = st.map(() => 0), add = (a: number, b: number, t: number) => { for (let k = a; k < b; k++) legs[k % st.length] += t; };
   const load = (i: number, j: number, t: number) => { const [a, b] = i < j ? [i, j] : [j, i]; if (l.loop && b - a > st.length / 2) add(b, a + st.length, t); else add(a, b, t); };
+  const slow = (a: { lng: number; lat: number }, b: { lng: number; lat: number }) => (meters([a.lng, a.lat], [b.lng, b.lat]) / 1000 * p.detour) / p.oldSpeed * 60;
+  /** その駅から乗る人の行き先の割り振り */
+  const spread = (i: number) => { const a = st[i], w = st.map((b, j) => { if (i === j) return 0; const d = meters([a.lng, a.lat], [b.lng, b.lat]) / 1000; return mass[j] * (1 - Math.exp(-d / 1.2)) * Math.exp(-ride(i, j) / 25); }); return { w, sum: w.reduce((x, y) => x + y, 0) }; };
   let trips = 0, savedSum = 0;
   st.forEach((a, i) => {
-    const w = st.map((b, j) => { if (i === j) return 0; const d = meters([a.lng, a.lat], [b.lng, b.lat]) / 1000; return mass[j] * (1 - Math.exp(-d / 1.2)) * Math.exp(-ride(i, j) / 25); }), sum = w.reduce((x, y) => x + y, 0);
+    const { w, sum } = spread(i);
     if (!sum) return;
     const useful = 1 - Math.exp(-sum / 40000), out = (mass[i] / 2) * useful * p.demandScale; // 行き先が乏しい路線ほど使われない
     st.forEach((b, j) => {
@@ -104,10 +117,20 @@ export function simulate(l: Line, area: Area, stopOf: (code: number | undefined)
       trips += t; savedSum += t * s; boards[i] += t; boards[j] += t; load(i, j, t);
     });
   });
-  const last = st.length - 1, ended = st.map((_, i) => !l.loop && ((i === 0 && !!ends.start) || (i === last && !!ends.end)));
   const moved = part.filter(m => !ended[m.i] && mass[m.i] > 0).map(m => ({ code: m.code, to: st[m.i].name ?? '', riders: boards[m.i] * m.n / mass[m.i] })).filter(m => m.riders >= 50).sort((a, b) => b.riders - a.riders);
+  // 乗り換え客を、ほかの利用者を減らさずに上乗せする。行き先の割り振りは、その駅から乗る人と同じ。もともと鉄道の利用者なので、便益は割り引かない
+  // n は乗る・降るの合計。片方は相手の駅の人数に入っているので、増える利用者はその半分（mass の数え方と同じ）
+  const extra = st.map(() => 0); let transfer = 0, eased = 0;
+  const joined = ties.map(t => {
+    const { w, sum } = spread(t.i), all = sum ? (t.n / 2) * (1 - Math.exp(-sum / 40000)) * p.demandScale : 0;
+    st.forEach((b, j) => {
+      if (!w[j]) return; const n = (all * w[j]) / sum, before = slow(st[t.i], b) + p.oldWait + access[j], after = ride(t.i, j) + p.wait + walkMinutes(t.d);
+      transfer += n; eased += n * Math.max(0, before - after); extra[t.i] += n; extra[j] += n; load(t.i, j, n);
+    });
+    return { code: t.s.code, id: st[t.i].id, walk: walkMinutes(t.d), riders: all };
+  });
+  extra.forEach((n, i) => { boards[i] += n; });
   // 直通: 直通先の各駅の利用者の行き先を関東の全駅に割り振り、新路線を通る方が早い分だけ移ってくるとみる。途中の駅で乗り換えて先へ行く人も含む
-  const slow = (a: { lng: number; lat: number }, b: { lng: number; lat: number }) => (meters([a.lng, a.lat], [b.lng, b.lat]) / 1000 * p.detour) / p.oldSpeed * 60;
   let through = 0, gained = 0;
   const run = (from: Through, a: number, z: number, beyond?: Through) => {
     const change = from.change ?? p.change, order = st.map((_, k) => (a < z ? k : last - k)).slice(1), on = new Set(beyond?.stops.map(s => s.code)), here = new Set(from.stops.map(s => s.code)), at = new Map(st.map((q, k) => [q.linkedStationCode, k]));
@@ -123,16 +146,16 @@ export function simulate(l: Line, area: Area, stopOf: (code: number | undefined)
     }
   };
   if (!l.loop) { if (ends.start) run(ends.start, 0, last, ends.end); if (ends.end) run(ends.end, last, 0); }
-  const riders = trips + through, saved = riders ? (savedSum + gained) / riders : 0, day = 365 * 0.9; // 休日の減少を見込む
+  const riders = trips + transfer + through, saved = riders ? (savedSum + eased + gained) / riders : 0, day = 365 * 0.9; // 休日の減少を見込む
   // 移ってきた人は短縮分すべて、新しく使う人は半分を便益とみなす（台形公式）
   // 直通で移る人は、いまの鉄道利用者なので割り引かない（便益は選択モデルのログサム）
-  const userBenefit = (savedSum * (p.diverted + (1 - p.diverted) / 2) + gained) * day * p.timeValue / 1e8;
+  const userBenefit = (savedSum * (p.diverted + (1 - p.diverted) / 2) + eased + gained) * day * p.timeValue / 1e8;
   const revenue = trips * day * p.fare * (1 - p.diverted) / 1e8, operating = p.operating * (cost.km.ground + cost.km.elevated + cost.km.tunnel);
   let annuity = 0; for (let y = 1; y <= p.years; y++) annuity += 1 / (1 + p.rate) ** y;
-  let spread = 0; for (let y = 0; y < p.buildYears; y++) spread += (1 + p.rate) ** y / p.buildYears; // 建設中の支出を開業時の価値に直す
-  const benefitPV = (userBenefit + revenue - operating) * annuity, costPV = cost.total * spread;
-  const visit = st.reduce((t, q, i) => t + (!stopOf(q.linkedStationCode) && pot[i].riders ? boards[i] * pot[i].visit / pot[i].riders : 0), 0);
-  return { riders, through, moved, visit, loads: st.slice(0, l.loop ? undefined : -1).map((q, i) => ({ from: q.name ?? '', to: st[(i + 1) % st.length].name ?? '', riders: legs[i] })), stations: st.map((q, i) => ({ id: q.id, name: q.name ?? '', riders: boards[i], linked: !!stopOf(q.linkedStationCode) })), diverted: p.diverted, saved, cost, userBenefit, revenue, operating, benefitPV, costPV, bcr: costPV ? benefitPV / costPV : 0 };
+  let grown = 0; for (let y = 0; y < p.buildYears; y++) grown += (1 + p.rate) ** y / p.buildYears; // 建設中の支出を開業時の価値に直す
+  const benefitPV = (userBenefit + revenue - operating) * annuity, costPV = cost.total * grown;
+  const visit = st.reduce((t, q, i) => t + (!stopOf(q.linkedStationCode) && pot[i].riders ? (boards[i] - extra[i]) * pot[i].visit / pot[i].riders : 0), 0);
+  return { riders, through, moved, joined, visit, loads: st.slice(0, l.loop ? undefined : -1).map((q, i) => ({ from: q.name ?? '', to: st[(i + 1) % st.length].name ?? '', riders: legs[i] })), stations: st.map((q, i) => ({ id: q.id, name: q.name ?? '', riders: boards[i], linked: !!stopOf(q.linkedStationCode) })), diverted: p.diverted, saved, cost, userBenefit, revenue, operating, benefitPV, costPV, bcr: costPV ? benefitPV / costPV : 0 };
 }
 
 /**

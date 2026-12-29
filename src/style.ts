@@ -19,11 +19,15 @@ export function mapStyle(): StyleSpecification {
       stations: { type: 'geojson', data: empty },
       handles: { type: 'geojson', data: empty },
       ghost: { type: 'geojson', data: empty },
+      links: { type: 'geojson', data: empty },
     } as StyleSpecification['sources'],
     layers: [
       { id: 'bg', type: 'background', paint: { 'background-color': '#ffffff' } },
       ...(Object.keys(BASES) as Base[]).map((id, i) => ({ id, type: 'raster', source: id, layout: { visibility: i ? 'none' : 'visible' }, paint: { 'raster-opacity': id === 'seamlessphoto' ? 0.9 : ['interpolate', ['linear'], ['zoom'], 9, 0.74, 13, 0.66, 16, 0.58] } }) as LayerSpecification),
       { id: 'ghost', type: 'line', source: 'ghost', filter: ['==', ['geometry-type'], 'LineString'], paint: { 'line-color': ['get', 'color'], 'line-width': 2, 'line-dasharray': [2, 2], 'line-opacity': 0.7 } },
+      // 「つなぐ」でつないだ駅との間（編集中だけ）
+      { id: 'links', type: 'line', source: 'links', minzoom: 11, filter: ['==', ['geometry-type'], 'LineString'], layout: { 'line-cap': 'round' }, paint: { 'line-color': '#1668c7', 'line-width': 3, 'line-dasharray': [0.1, 2] } },
+      { id: 'link-ends', type: 'circle', source: 'links', minzoom: 11, filter: ['==', ['geometry-type'], 'Point'], paint: { 'circle-radius': 7, 'circle-color': ['case', ['get', 'on'], '#1668c7', '#ffffff'], 'circle-stroke-width': 2.5, 'circle-stroke-color': ['case', ['get', 'on'], '#ffffff', '#1668c7'] } },
       { id: 'stations', type: 'symbol', source: 'stations', minzoom: 9, maxzoom: 12, layout: { 'icon-image': ['get', 'icon'], 'icon-rotate': ['get', 'rot'], 'icon-rotation-alignment': 'map', 'icon-allow-overlap': true, 'icon-ignore-placement': true, 'icon-size': size(0.3, 0.5, 0.85, 1.5), 'symbol-sort-key': ['-', 0, ['get', 'rank']] } },
       { id: 'station-marks', type: 'symbol', source: 'stations', minzoom: 12, layout: { 'icon-image': 'mark-train', 'icon-allow-overlap': true, 'icon-size': size(0.5, 0.5, 0.74, 1.05) } },
       { id: 'handles', type: 'circle', source: 'handles', filter: ['any', ['==', ['get', 'kind'], 'via'], ['<', ['zoom'], 9]], paint: { 'circle-radius': ['match', ['get', 'kind'], 'via', 3.2, 5], 'circle-color': ['match', ['get', 'kind'], 'via', ['get', 'color'], '#ffffff'], 'circle-stroke-width': ['match', ['get', 'kind'], 'via', 1, 2], 'circle-stroke-color': ['match', ['get', 'kind'], 'via', '#ffffff', ['get', 'color']] } },
@@ -33,6 +37,7 @@ export function mapStyle(): StyleSpecification {
       { id: 'station-names', type: 'symbol', source: 'stations', minzoom: 9.5, maxzoom: 12, layout: { 'text-field': ['get', 'name'], 'text-font': BOLD, 'text-size': ['interpolate', ['linear'], ['zoom'], 9, ['match', ['get', 'rank'], 0, 12, 10.5], 14, ['match', ['get', 'rank'], 0, 16, 13.5], 17, ['match', ['get', 'rank'], 0, 21, 18]], 'text-variable-anchor': ['left', 'right', 'top', 'bottom'], 'text-radial-offset': 0.9, 'text-justify': 'auto', 'text-padding': 3, 'symbol-sort-key': ['get', 'rank'] }, paint: { 'text-color': '#123a63', 'text-halo-color': '#ffffff', 'text-halo-width': 2.6 } },
       // 拡大時は電車マークの真上に駅名を置く
       { id: 'station-names-near', type: 'symbol', source: 'stations', minzoom: 12, layout: { 'text-field': ['get', 'name'], 'text-font': BOLD, 'text-size': ['interpolate', ['linear'], ['zoom'], 9, ['match', ['get', 'rank'], 0, 12, 10.5], 14, ['match', ['get', 'rank'], 0, 16, 13.5], 17, ['match', ['get', 'rank'], 0, 21, 18]], 'text-variable-anchor': ['bottom', 'top', 'left', 'right'], 'text-radial-offset': 0.8, 'text-justify': 'auto', 'text-padding': 3, 'symbol-sort-key': ['get', 'rank'] }, paint: { 'text-color': '#123a63', 'text-halo-color': '#ffffff', 'text-halo-width': 2.6 } },
+      { id: 'link-names', type: 'symbol', source: 'links', minzoom: 12.5, filter: ['==', ['geometry-type'], 'Point'], layout: { 'text-field': ['get', 'name'], 'text-font': BOLD, 'text-size': 13, 'text-variable-anchor': ['top', 'bottom', 'left', 'right'], 'text-radial-offset': 0.9 }, paint: { 'text-color': '#1668c7', 'text-halo-color': '#ffffff', 'text-halo-width': 2.6 } },
       { id: 'snap-name', type: 'symbol', source: 'ghost', filter: ['==', ['geometry-type'], 'Point'], layout: { 'text-field': ['get', 'name'], 'text-font': BOLD, 'text-size': 14, 'text-anchor': 'top', 'text-offset': [0, 1], 'text-allow-overlap': true }, paint: { 'text-color': '#1668c7', 'text-halo-color': '#ffffff', 'text-halo-width': 2.6 } },
     ],
   };

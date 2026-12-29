@@ -1,5 +1,5 @@
-import { suggestName } from './real';
-import { COLORS, stationKey, STRUCTURES, STYLES, type Line, type LineStyle, type Point, type Project, type Structure } from './model';
+import { distanceTo, realStation, suggestName } from './real';
+import { COLORS, LINK, stationKey, STRUCTURES, STYLES, type Line, type LineStyle, type Point, type Project, type Structure } from './model';
 
 export const uid = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);
 export const emptyProject = (): Project => ({ version: 1, name: '架空路線', lines: [], updatedAt: new Date().toISOString() });
@@ -14,9 +14,9 @@ export function newLine(p: Project, style: LineStyle = 'jr'): Line {
   p.lines.push(l); return l;
 }
 /** 点を作る。station に駅を渡すと、その駅への乗り入れ（同じ名前・位置）になる */
-export function makePoint(p: Project, l: Line, kind: Point['kind'], lng: number, lat: number, station?: { lng: number; lat: number; name?: string; linkedStationCode?: number }, st?: Structure): Point {
+export function makePoint(p: Project, l: Line, kind: Point['kind'], lng: number, lat: number, station?: { lng: number; lat: number; name?: string; linkedStationCode?: number; transfers?: number[] }, st?: Structure): Point {
   const structureToNext = st ?? l.points.at(-1)?.structureToNext ?? (l.style === 'subway' ? 'tunnel' : 'ground');
-  if (station) return { id: uid(), kind: 'station', lng: station.lng, lat: station.lat, name: station.name, structureToNext, ...(station.linkedStationCode === undefined ? {} : { linkedStationCode: station.linkedStationCode }) };
+  if (station) return { id: uid(), kind: 'station', lng: station.lng, lat: station.lat, name: station.name, structureToNext, ...(station.linkedStationCode === undefined ? {} : { linkedStationCode: station.linkedStationCode }), ...(station.transfers?.length ? { transfers: [...station.transfers] } : {}) };
   return { id: uid(), kind, lng, lat, structureToNext, ...(kind === 'station' ? { name: nextStationName(p, lng, lat) } : {}) };
 }
 export const nextStationName = (p: Project, lng: number, lat: number) => { const used = new Set(p.lines.flatMap(l => l.points.map(q => q.name))); return suggestName(lng, lat, used) ?? unique('新駅', used); };
@@ -26,7 +26,17 @@ export const siblings = (p: Project, pt: Point): Point[] => (pt.kind === 'via' ?
 export const linesAt = (p: Project, pt: Point) => p.lines.filter(l => l.points.some(q => q.kind === 'station' && stationKey(q) === stationKey(pt)));
 
 export function removePoint(l: Line, id: string) { l.points = l.points.filter(p => p.id !== id); if (l.points.length < 3) l.loop = false; }
-export function toggleKind(p: Project, pt: Point) { if (pt.kind === 'via') { pt.name = nextStationName(p, pt.lng, pt.lat); pt.kind = 'station'; } else { pt.kind = 'via'; delete pt.name; delete pt.linkedStationCode; } }
+export function toggleKind(p: Project, pt: Point) { if (pt.kind === 'via') { pt.name = nextStationName(p, pt.lng, pt.lat); pt.kind = 'station'; } else { pt.kind = 'via'; delete pt.name; delete pt.linkedStationCode; delete pt.transfers; } }
+const put = (ps: Point[], codes: number[]) => { for (const q of ps) if (codes.length) q.transfers = [...codes]; else delete q.transfers; };
+/** 実在の駅と乗り換えられるようにする、またはやめる。同じ駅を通る全路線に効く。つないだら true */
+export function toggleTransfer(p: Project, pt: Point, code: number): boolean {
+  const now = pt.transfers ?? [], on = !now.includes(code); put(siblings(p, pt), on ? [...now, code] : now.filter(c => c !== code)); return on;
+}
+/** 駅を動かしたあと、まとめた駅どうしのつなぎ先をそろえ、離れすぎた駅や、重なった駅とのつながりを外す。外した駅の名前を返す */
+export function settleTransfers(p: Project, pt: Point): string[] {
+  const ps = siblings(p, pt), all = [...new Set(ps.flatMap(q => q.transfers ?? []))], far = all.filter(c => { const s = realStation(c); return !s || distanceTo(s, pt.lng, pt.lat) > LINK; });
+  put(ps, all.filter(c => !far.includes(c) && c !== pt.linkedStationCode)); return far.map(c => realStation(c)?.name ?? '').filter(Boolean);
+}
 /** 並びを逆にする。区間の構造は「次の点まで」なので1つずらす */
 export function reverse(l: Line) { const o = l.points, n = o.length; l.points = o.map((_, i) => ({ ...o[n - 1 - i], structureToNext: o[(n - 2 - i + n) % n].structureToNext })); }
 
@@ -35,6 +45,7 @@ export function parseProject(d: unknown): Project {
   const bad = (m: string): never => { throw new Error(m); }, o = d as Project;
   if (!o || typeof o !== 'object' || o.version !== 1 || !Array.isArray(o.lines)) return bad('このアプリの保存データではありません');
   const text = (v: unknown, f: string) => (typeof v === 'string' && v.trim() ? v.slice(0, 60) : f), ids = new Set<string>();
+  const links = (v: unknown) => { const c = Array.isArray(v) ? [...new Set(v.filter(x => Number.isInteger(x)))].slice(0, 20) as number[] : []; return c.length ? { transfers: c } : {}; };
   const id = (v: unknown) => { const s = typeof v === 'string' && v && !ids.has(v) ? v : uid(); ids.add(s); return s; };
   return { version: 1, name: text(o.name, '架空路線'), updatedAt: text(o.updatedAt, new Date().toISOString()), lines: o.lines.map(l => {
     if (!l || !Array.isArray(l.points)) return bad('路線のデータが壊れています');
@@ -43,7 +54,7 @@ export function parseProject(d: unknown): Project {
       points: l.points.map(q => {
         if (!q || !Number.isFinite(q.lng) || !Number.isFinite(q.lat) || Math.abs(q.lng) > 180 || Math.abs(q.lat) > 85) return bad('点の位置が読み取れません');
         const station = q.kind === 'station';
-        return { id: id(q.id), lng: q.lng, lat: q.lat, kind: station ? 'station' : 'via', structureToNext: Object.hasOwn(STRUCTURES, q.structureToNext) ? q.structureToNext : 'ground', ...(station ? { name: text(q.name, '名称未定') } : {}), ...(Number.isInteger(q.linkedStationCode) ? { linkedStationCode: q.linkedStationCode } : {}) } as Point;
+        return { id: id(q.id), lng: q.lng, lat: q.lat, kind: station ? 'station' : 'via', structureToNext: Object.hasOwn(STRUCTURES, q.structureToNext) ? q.structureToNext : 'ground', ...(station ? { name: text(q.name, '名称未定') } : {}), ...(Number.isInteger(q.linkedStationCode) ? { linkedStationCode: q.linkedStationCode } : {}), ...links(station && q.transfers) } as Point;
       }) };
     return hasDuplicate(line) ? bad('同じ位置の点が連続しています') : line;
   }) };

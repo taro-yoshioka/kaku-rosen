@@ -3,11 +3,11 @@ import maplibregl, { type MapMouseEvent, type MapTouchEvent } from 'maplibre-gl'
 import 'maplibre-gl/dist/maplibre-gl.css';
 import './app.css';
 import { smooth, toLngLat, toXY } from './curve';
-import { linesAt, hasDuplicate, makePoint, newLine, nextStationName, removePoint, siblings, toggleKind } from './edit';
+import { hasDuplicate, linesAt, makePoint, newLine, nextStationName, removePoint, settleTransfers, siblings, toggleKind, toggleTransfer } from './edit';
 import { build } from './geo';
 import type { Line, Point } from './model';
 import { type Host, renderPanel } from './panel';
-import { onAssumptions, stationForecast } from './simpanel';
+import { linkable, linkGain, linkPanel, onAssumptions, stationForecast } from './simpanel';
 import { distanceTo, nearestReal, realStation } from './real';
 import { RailLayer } from './rail';
 import { SAMPLE } from './sample';
@@ -22,6 +22,8 @@ if (store.project.lines.length) mode = 'select';
 const active = () => store.project.lines.find(l => l.id === activeId);
 /** 置いた直後の駅。続けて置く邪魔にならないよう、選び直すまで予想を控えめに出す */
 let placed: string | null = null;
+/** 「つなぐ」の一覧を開いている駅 */
+let linking: string | null = null;
 const point = (id: string | null) => active()?.points.find(p => p.id === id);
 
 /* ---------- 地図 ---------- */
@@ -47,6 +49,9 @@ function drawMap() {
   const d = build(store.project.lines), a = active();
   rails.setRuns(d.tracks, d.platforms); set('names', d.names); set('stations', d.stations);
   set('handles', { type: 'FeatureCollection', features: clean || !a?.visible ? [] : a.points.map(p => ({ type: 'Feature', properties: { kind: p.kind, color: a.color, sel: p.id === selected }, geometry: { type: 'Point', coordinates: [p.lng, p.lat] } })) });
+  const at = a?.visible && !clean ? point(linking) : undefined, near = at ? linkable(a!, at) : [], tie = (p: Point, s: { lng: number; lat: number }): GeoJSON.Feature => ({ type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: [[p.lng, p.lat], [s.lng, s.lat]] } });
+  const dot = (s: { name: string; lng: number; lat: number }, on: boolean): GeoJSON.Feature => ({ type: 'Feature', properties: { name: s.name, on }, geometry: { type: 'Point', coordinates: [s.lng, s.lat] } });
+  set('links', { type: 'FeatureCollection', features: clean || !a?.visible ? [] : [...a.points.filter(p => p !== at).flatMap(p => (p.transfers ?? []).flatMap(c => { const s = realStation(c); return s ? [tie(p, s), dot(s, true)] : []; })), ...near.flatMap(n => (n.on ? [tie(at!, n.s), dot(n.s, true)] : [dot(n.s, false)]))] });
   drawGhost();
 }
 function drawGhost() {
@@ -91,7 +96,18 @@ function realAt(at: XYp, r = reach()) {
 }
 
 /* ---------- 地図の操作 ---------- */
-map.on('click', e => { if (clean) return; if (mode === 'select') choose(e.point); else place(e); });
+map.on('click', e => { if (clean) return; if (linking) return tapLink(e.point); if (mode === 'select') choose(e.point); else place(e); });
+/** 「つなぐ」の一覧を開いている間は、地図の上の駅でもつなげる。何もない所なら一覧を閉じる */
+function tapLink(at: XYp) {
+  const p = point(linking), hit = p && linkable(active()!, p).map(n => { const q = map.project([n.s.lng, n.s.lat]); return { n, r: Math.hypot(q.x - at.x, q.y - at.y) }; }).filter(x => x.r <= Math.max(14, reach())).sort((x, y) => x.r - y.r)[0];
+  if (hit) return connect(hit.n.s.code);
+  linking = null; render();
+}
+function connect(code: number) {
+  const a = active(), p = point(linking); if (!a || !p) return;
+  const on = toggleTransfer(store.project, p, code), name = realStation(code)?.name, gain = on ? linkGain(a, p, code) : ''; store.commit();
+  toast(on ? `「${p.name}」と${name}駅をつなぎました${gain ? `（${gain}）` : ''}` : `${name}駅とのつながりを外しました`);
+}
 function choose(at: XYp) {
   const a = active(), own = a?.visible ? nearest(a.points, at) : undefined;
   if (own) return pick(own.id);
@@ -146,7 +162,8 @@ function drop() {
   // 実在の駅から離したら接続を外し、名前がそのままなら仮の名前に替える
   else if (!target && old && distanceTo(old, p.lng, p.lat) > 500) { const name = p.name === old.name ? nextStationName(store.project, p.lng, p.lat) : p.name; for (const q of d.ids) { delete q.linkedStationCode; q.name = name; } }
   if (store.project.lines.some(hasDuplicate)) { store.revert(); return toast('隣の点と同じ位置には置けません'); }
-  store.commit(); reveal(); if (target) toast(`「${target.name}」にまとめました`); else if (real && real !== old) toast(`実在の${real.name}駅につなぎました（${real.lines.length}路線と乗換）`);
+  const cut = p.kind === 'station' ? settleTransfers(store.project, p) : [];
+  store.commit(); reveal(); if (cut.length) toast(`遠くなったため、${cut.join('・')}駅とのつながりを外しました`); else if (target) toast(`「${target.name}」にまとめました`); else if (real && real !== old) toast(`実在の${real.name}駅につなぎました（${real.lines.length}路線と乗換）`);
 }
 map.on('mousedown', grab); map.on('touchstart', grab); map.on('mousemove', pull); map.on('touchmove', pull);
 map.on('mouseout', () => { cursor = null; drawGhost(); });
@@ -174,15 +191,20 @@ const host: Host = {
   fit(l) { const b = new maplibregl.LngLatBounds(); for (const p of l.points) b.extend([p.lng, p.lat]); map.fitBounds(b, { padding: 70, maxZoom: 15 }); },
 };
 function drawForecast() {
+  if (linking !== selected) linking = null;
+  const list = $('#plink'), t = clean ? undefined : point(linking), focus = list.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.code : undefined, top = list.scrollTop;
+  list.hidden = !t; list.replaceChildren(...(t ? linkPanel(active()!, t, linkable(active()!, t), connect) : [])); list.scrollTop = top; if (focus) list.querySelector<HTMLElement>(`[data-code="${focus}"]`)?.focus({ preventScroll: true });
+  $('#plinkb').setAttribute('aria-expanded', String(!!t));
   const a = active(), p = point(selected), box = $('#pcast'), kids = a && p && !clean ? stationForecast(a, p, linesAt(store.project, p).filter(l => l !== a)) : [];
   if (placed !== selected) placed = null;
-  const show = !placed ? kids : matchMedia('(max-width:760px)').matches ? [] : kids.slice(0, 1);
+  const show = t ? [] : !placed ? kids : matchMedia('(max-width:760px)').matches ? [] : kids.slice(0, 1);
   box.replaceChildren(...show); box.hidden = !show.length;
 }
 onAssumptions(drawForecast);
 function render() {
   if (!active()) activeId = null;
   const p = point(selected); if (!p) selected = null;
+  if (linking !== selected) linking = null;
   drawMap(); renderPanel($('#panel'), host);
   document.body.classList.toggle('clean', clean); $('#clean').setAttribute('aria-pressed', String(clean)); $('#clean').textContent = clean ? '編集に戻る' : '地図だけ見る';
   for (const b of document.querySelectorAll<HTMLElement>('[data-mode]')) b.setAttribute('aria-pressed', String(b.dataset.mode === mode));
@@ -190,7 +212,7 @@ function render() {
   $('#saved').textContent = store.saveFailed ? '保存できていません' : store.project.lines.length ? '自動保存済み' : '';
   $('#done').hidden = !active();
   $('#point').hidden = !p || clean;
-  if (p) { const s = p.kind === 'station', i = $<HTMLInputElement>('#pname'); i.hidden = !s; $('#pvia').hidden = s; if (i.dataset.id !== p.id || document.activeElement !== i) i.value = p.name ?? ''; i.dataset.id = p.id; $('#pkind').textContent = s ? '通過点にする' : '駅にする'; }
+  if (p) { const s = p.kind === 'station', i = $<HTMLInputElement>('#pname'); i.hidden = !s; $('#pvia').hidden = s; if (i.dataset.id !== p.id || document.activeElement !== i) i.value = p.name ?? ''; i.dataset.id = p.id; $('#pkind').firstChild!.textContent = s ? '通過点に' : '駅に'; $('#plinkb').hidden = !s; }
   drawForecast();
   const n = active()?.points.length ?? 0;
   $('#hint').textContent = clean || p ? '' : mode === 'select' && !active() ? (store.project.lines.length ? '路線をタップすると編集できます' : '「駅を置く」を選ぶと路線を引けます') : mode === 'select' ? '駅・点・線をタップで選択、選んだ路線の点はドラッグで移動' : !active() && store.project.lines.length ? '地図をタップすると、新しい路線が始まります' : !n ? '地図をタップして最初の駅を置いてください' : mode === 'via' ? 'タップで線を曲げます。線の上をタップすると途中に点を足せます' : 'タップで次の駅。ほかの路線の駅をタップすると乗換駅になります';
@@ -215,12 +237,13 @@ $('#point').onsubmit = e => { e.preventDefault(); nameBox.blur(); };
 const removeSelected = () => { const a = active(); if (!a || !selected) return; const i = a.points.findIndex(p => p.id === selected); removePoint(a, selected); selected = null; if (hasDuplicate(a)) { store.revert(); return toast(`前後の点が同じ位置のため、${i + 1}番目の点は削除できません`); } store.commit(); };
 $('#pdel').onclick = removeSelected;
 $('#pkind').onclick = () => { const p = point(selected); if (p) { toggleKind(store.project, p); store.commit(); } };
+$('#plinkb').onclick = () => { linking = linking ? null : selected; placed = null; render(); reveal(); };
 $('#pclose').onclick = () => { selected = null; render(); };
 addEventListener('keydown', e => {
   if ((e.target as HTMLElement).matches('input:not([type=checkbox]),select')) return;
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); if (e.shiftKey) store.redo(); else store.undo(); }
   else if (e.key === 'Delete' || e.key === 'Backspace') removeSelected();
-  else if (e.key === 'Escape') { if (selected) selected = null; else mode = 'select'; render(); }
+  else if (e.key === 'Escape') { if (linking) linking = null; else if (selected) selected = null; else mode = 'select'; render(); }
 });
 render();
 if (store.loadError) toast('前回のデータを読み込めなかったため、新しく始めます');
