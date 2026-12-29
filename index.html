@@ -10,7 +10,7 @@
 </div>
 <div id="toast" role="status" hidden></div>
 <p id="hint"></p>
-<form id="point" hidden><input id="pname" maxlength="60" aria-label="駅名" autocomplete="off"><span id="pvia">通過点</span><button type="button" id="pkind"></button><button type="button" id="pdel" class="danger">削除</button><button type="button" id="pclose" aria-label="選択をやめる">×</button><div id="pcast" aria-live="polite" hidden></div></form>
+<form id="point" hidden><input id="pname" maxlength="60" aria-label="駅名" autocomplete="off"><span id="pvia">通過点</span><button type="button" id="plinkb" aria-expanded="false" aria-controls="plink">つなぐ</button><button type="button" id="pkind">駅に<span>する</span></button><button type="button" id="pdel" class="danger">削除</button><button type="button" id="pclose" aria-label="選択をやめる">×</button><div id="plink" hidden></div><div id="pcast" aria-live="polite" hidden></div></form>
 </main>
 <aside><div id="head"><h1>架空路線マップ</h1><span id="state"><small id="saved"></small><button type="button" id="done" hidden>完了</button></span></div><div id="panel"></div></aside>
 <script type="module" src="/src/main.ts"></script></body></html>

@@ -34,7 +34,7 @@ function content(h: Host): Child[] & Node[] {
   if (!p.lines.length) out.push(el('p', { className: 'note', textContent: '地図をタップすると最初の駅が置かれ、続けてタップすると線がつながります。' }));
   else if (!a) out.push(el('p', { className: 'note', textContent: '路線名か、地図の上の路線を選ぶと編集できます。' }));
   out.push(el('div', { className: 'wrap' }, el('button', { type: 'button', id: 'add', 'data-k': 'add', onclick: () => h.add() }, '＋ 路線を追加'), !p.lines.length && el('button', { type: 'button', id: 'sample', onclick: () => h.sample() }, 'サンプルを読み込む')));
-  out.push(el('label', { className: 'check' }, el('input', { type: 'checkbox', 'data-k': 'snap', checked: h.snap, onchange: (e: Event) => { h.snap = (e.target as HTMLInputElement).checked; } }), '実在の駅の近くなら、その駅につなぐ'));
+  out.push(el('label', { className: 'check' }, el('input', { type: 'checkbox', 'data-k': 'snap', checked: h.snap, onchange: (e: Event) => { h.snap = (e.target as HTMLInputElement).checked; } }), '実在の駅の近くなら、その駅に重ねて置く'));
   if (a) out.push(detail(h, a));
   const link = (href: string, t: string) => el('a', { href, target: '_blank', rel: 'noopener', textContent: t });
   out.push(el('p', { className: 'note credit' }, '実在の駅のデータ: ', link('https://github.com/Seo-4d696b75/station_database', 'station_database（Seo-4d696b75）'), 'を関東の範囲に絞って使用。', link('https://creativecommons.org/licenses/by-sa/4.0/deed.ja', 'CC BY-SA 4.0'), '。位置や路線は最新でない場合があります。'));
@@ -46,7 +46,7 @@ function detail(h: Host, a: Line) {
   const setColor = (c: string) => { a.color = c; h.commit(); };
   const rows = a.points.flatMap((p, i) => {
     const st = p.kind === 'station', others = st ? linesAt(h.project, p).filter(l => l !== a) : [], leg = m.legs.get(i), last = i === n - 1 && !(a.loop && n > 2);
-    const real = st ? realStation(p.linkedStationCode) : undefined, via = [...others.map(l => l.name), ...(real ? (p.id === h.selected ? real.lines : [`実在の${real.lines.length}路線`]) : [])];
+    const real = st ? realStation(p.linkedStationCode) : undefined, via = [...others.map(l => l.name), ...(real ? (p.id === h.selected ? real.lines : [`実在の${real.lines.length}路線`]) : []), ...(p.transfers ?? []).flatMap(c => { const s = realStation(c); return s ? [`${s.name}駅`] : []; })];
     const row = el('li', { className: `pt ${st ? 'st' : 'via'}${p.id === h.selected ? ' sel' : ''}` },
       el('button', { type: 'button', className: 'name', 'data-k': 'p' + p.id, onclick: () => h.pick(p.id) }, el('span', { textContent: st ? p.name! : '通過点' }), via.length > 0 && el('small', { textContent: '乗換 ' + via.join('・') })));
     if (last) return [row];
