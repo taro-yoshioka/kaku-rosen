@@ -1,0 +1,16 @@
+<!DOCTYPE html>
+<html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>架空路線マップ（関東）</title></head>
+<body>
+<main><div id="map"></div>
+<div id="bar">
+<div class="seg" id="modes" role="group" aria-label="操作"><button type="button" data-mode="station">駅を置く</button><button type="button" data-mode="via">通過点を置く</button><button type="button" data-mode="select">選ぶ・動かす</button></div>
+<div class="seg"><button type="button" id="undo">元に戻す</button><button type="button" id="redo">やり直す</button></div>
+<div class="seg" id="bases" role="group" aria-label="背景地図"></div>
+<div class="seg"><button type="button" id="clean" aria-pressed="false">地図だけ見る</button></div>
+</div>
+<div id="toast" role="status" hidden></div>
+<p id="hint"></p>
+<form id="point" hidden><input id="pname" maxlength="60" aria-label="駅名" autocomplete="off"><span id="pvia">通過点</span><button type="button" id="pkind"></button><button type="button" id="pdel" class="danger">削除</button><button type="button" id="pclose" aria-label="選択をやめる">×</button><div id="pcast" aria-live="polite" hidden></div></form>
+</main>
+<aside><div id="head"><h1>架空路線マップ</h1><span id="state"><small id="saved"></small><button type="button" id="done" hidden>完了</button></span></div><div id="panel"></div></aside>
+<script type="module" src="/src/main.ts"></script></body></html>
