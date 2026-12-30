@@ -26,7 +26,9 @@ export const siblings = (p: Project, pt: Point): Point[] => (pt.kind === 'via' ?
 export const linesAt = (p: Project, pt: Point) => p.lines.filter(l => l.points.some(q => q.kind === 'station' && stationKey(q) === stationKey(pt)));
 
 export function removePoint(l: Line, id: string) { l.points = l.points.filter(p => p.id !== id); if (l.points.length < 3) l.loop = false; }
-export function toggleKind(p: Project, pt: Point) { if (pt.kind === 'via') { pt.name = nextStationName(p, pt.lng, pt.lat); pt.kind = 'station'; } else { pt.kind = 'via'; delete pt.name; delete pt.linkedStationCode; delete pt.transfers; } }
+export function toggleKind(p: Project, pt: Point) { if (pt.kind === 'via') { pt.name = nextStationName(p, pt.lng, pt.lat); pt.kind = 'station'; } else { pt.kind = 'via'; delete pt.name; delete pt.linkedStationCode; delete pt.transfers; delete pt.through; } }
+/** 乗り入れ先を足す、または外す。乗り入れは路線ごとに決める。足したら true */
+export function toggleThrough(pt: Point, id: string): boolean { const now = pt.through ?? [], on = !now.includes(id), next = on ? [...now, id] : now.filter(x => x !== id); if (next.length) pt.through = next; else delete pt.through; return on; }
 const put = (ps: Point[], codes: number[]) => { for (const q of ps) if (codes.length) q.transfers = [...codes]; else delete q.transfers; };
 /** 実在の駅と乗り換えられるようにする、またはやめる。同じ駅を通る全路線に効く。つないだら true */
 export function toggleTransfer(p: Project, pt: Point, code: number): boolean {
@@ -46,6 +48,7 @@ export function parseProject(d: unknown): Project {
   if (!o || typeof o !== 'object' || o.version !== 1 || !Array.isArray(o.lines)) return bad('このアプリの保存データではありません');
   const text = (v: unknown, f: string) => (typeof v === 'string' && v.trim() ? v.slice(0, 60) : f), ids = new Set<string>();
   const links = (v: unknown) => { const c = Array.isArray(v) ? [...new Set(v.filter(x => Number.isInteger(x)))].slice(0, 20) as number[] : []; return c.length ? { transfers: c } : {}; };
+  const runs = (v: unknown) => { const c = Array.isArray(v) ? [...new Set(v.filter((x): x is string => typeof x === 'string' && !!x && x.length <= 100))].slice(0, 20) : []; return c.length ? { through: c } : {}; };
   const id = (v: unknown) => { const s = typeof v === 'string' && v && !ids.has(v) ? v : uid(); ids.add(s); return s; };
   return { version: 1, name: text(o.name, '架空路線'), updatedAt: text(o.updatedAt, new Date().toISOString()), lines: o.lines.map(l => {
     if (!l || !Array.isArray(l.points)) return bad('路線のデータが壊れています');
@@ -54,7 +57,7 @@ export function parseProject(d: unknown): Project {
       points: l.points.map(q => {
         if (!q || !Number.isFinite(q.lng) || !Number.isFinite(q.lat) || Math.abs(q.lng) > 180 || Math.abs(q.lat) > 85) return bad('点の位置が読み取れません');
         const station = q.kind === 'station';
-        return { id: id(q.id), lng: q.lng, lat: q.lat, kind: station ? 'station' : 'via', structureToNext: Object.hasOwn(STRUCTURES, q.structureToNext) ? q.structureToNext : 'ground', ...(station ? { name: text(q.name, '名称未定') } : {}), ...(Number.isInteger(q.linkedStationCode) ? { linkedStationCode: q.linkedStationCode } : {}), ...links(station && q.transfers) } as Point;
+        return { id: id(q.id), lng: q.lng, lat: q.lat, kind: station ? 'station' : 'via', structureToNext: Object.hasOwn(STRUCTURES, q.structureToNext) ? q.structureToNext : 'ground', ...(station ? { name: text(q.name, '名称未定') } : {}), ...(Number.isInteger(q.linkedStationCode) ? { linkedStationCode: q.linkedStationCode } : {}), ...links(station && q.transfers), ...runs(station && q.through) } as Point;
       }) };
     return hasDuplicate(line) ? bad('同じ位置の点が連続しています') : line;
   }) };

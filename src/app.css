@@ -74,3 +74,6 @@ body.clean{grid-template-columns:1fr}body.clean aside,body.clean #modes,body.cle
 #plink li small{display:block;color:#4d565f}#plink b{font-size:12px;white-space:nowrap;color:#1b6b3a}#plink button{padding:6px 4px}#plink button[aria-pressed=true]{color:#b3261e}
 @media(min-width:761px){#plink{width:0;min-width:100%}#point{min-width:420px}}
 @media(max-width:760px){#pkind span{display:none}#point button{padding:8px 7px;font-size:13px}#pname{min-width:64px}#plink{max-height:128px}}
+.tabs{display:flex;gap:6px;margin-bottom:6px;position:sticky;top:0;background:#fff;padding-bottom:2px}.tabs button{flex:1}#plink .tabs button[aria-pressed=true]{background:#e8f0f9;border-color:#1668c7;color:#0f56a8;font-weight:700}
+#plink li{grid-template-columns:minmax(0,1fr) auto 80px}#plink li:has(.done){grid-template-columns:minmax(0,1fr) auto}#plink li:first-child{border-top:0}#sim .row small{display:block}#sim .row button{flex:none}
+@media(max-width:760px){#plink{max-height:132px}}

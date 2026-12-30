@@ -19,6 +19,8 @@ export class Store {
     if (now !== this.last) { this.undos.push(this.last); if (this.undos.length > 200) this.undos.shift(); this.redos = []; this.last = now; this.save(); }
     this.onChange();
   }
+  /** 古い形式からの移し替えなど、「元に戻す」に入れない変更を確定する */
+  adopt() { this.last = JSON.stringify(this.project.lines); this.save(); }
   /** いまの内容を保存し直す。保存できたかを返す */
   flush() { this.save(); return !this.saveFailed; }
   /** 確定前の変更を捨てる */
