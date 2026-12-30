@@ -195,6 +195,12 @@ const host: Host = {
   sample() { store.project.lines = structuredClone(SAMPLE); activeId = null; selected = null; mode = 'select'; store.commit(); map.jumpTo({ center: [139.78, 35.64], zoom: 12 }); },
   fit(l) { const b = new maplibregl.LngLatBounds(); for (const p of l.points) b.extend([p.lng, p.lat]); map.fitBounds(b, { padding: 70, maxZoom: 15 }); },
 };
+/** 駅の欄の「急行・快速が停まる」 */
+function expressBox(p: Point) {
+  const f = document.createDocumentFragment(), i = document.createElement('input'); i.type = 'checkbox'; i.id = 'pexpress'; i.checked = !!p.express;
+  i.onchange = () => { if (i.checked) p.express = true; else delete p.express; store.commit(); $('#pexpress').focus({ preventScroll: true }); };
+  f.append(i, '急行・快速が停まる'); return f;
+}
 function drawForecast() {
   if (linking !== selected) linking = null;
   const list = $('#plink'), t = clean ? undefined : point(linking), focus = list.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.code : undefined, top = list.scrollTop;
@@ -202,6 +208,7 @@ function drawForecast() {
   $('#plinkb').setAttribute('aria-expanded', String(!!t));
   const a = active(), p = point(selected), box = $('#pcast'), kids = a && p && !clean ? stationForecast(a, p, linesAt(store.project, p).filter(l => l !== a)) : [];
   if (placed !== selected) placed = null;
+  if (kids.length && p) { const b = document.createElement('label'); b.className = 'exbox'; b.append(expressBox(p)); kids.push(b); }
   const show = t ? [] : !placed ? kids : matchMedia('(max-width:760px)').matches ? [] : kids.slice(0, 1);
   box.replaceChildren(...show); box.hidden = !show.length;
 }

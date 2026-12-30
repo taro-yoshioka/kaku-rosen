@@ -26,7 +26,7 @@ export const siblings = (p: Project, pt: Point): Point[] => (pt.kind === 'via' ?
 export const linesAt = (p: Project, pt: Point) => p.lines.filter(l => l.points.some(q => q.kind === 'station' && stationKey(q) === stationKey(pt)));
 
 export function removePoint(l: Line, id: string) { l.points = l.points.filter(p => p.id !== id); if (l.points.length < 3) l.loop = false; }
-export function toggleKind(p: Project, pt: Point) { if (pt.kind === 'via') { pt.name = nextStationName(p, pt.lng, pt.lat); pt.kind = 'station'; } else { pt.kind = 'via'; delete pt.name; delete pt.linkedStationCode; delete pt.transfers; delete pt.through; } }
+export function toggleKind(p: Project, pt: Point) { if (pt.kind === 'via') { pt.name = nextStationName(p, pt.lng, pt.lat); pt.kind = 'station'; } else { pt.kind = 'via'; delete pt.name; delete pt.linkedStationCode; delete pt.transfers; delete pt.through; delete pt.express; } }
 /** 乗り入れ先を足す、または外す。乗り入れは路線ごとに決める。足したら true */
 export function toggleThrough(pt: Point, id: string): boolean { const now = pt.through ?? [], on = !now.includes(id), next = on ? [...now, id] : now.filter(x => x !== id); if (next.length) pt.through = next; else delete pt.through; return on; }
 const put = (ps: Point[], codes: number[]) => { for (const q of ps) if (codes.length) q.transfers = [...codes]; else delete q.transfers; };
@@ -57,7 +57,7 @@ export function parseProject(d: unknown): Project {
       points: l.points.map(q => {
         if (!q || !Number.isFinite(q.lng) || !Number.isFinite(q.lat) || Math.abs(q.lng) > 180 || Math.abs(q.lat) > 85) return bad('点の位置が読み取れません');
         const station = q.kind === 'station';
-        return { id: id(q.id), lng: q.lng, lat: q.lat, kind: station ? 'station' : 'via', structureToNext: Object.hasOwn(STRUCTURES, q.structureToNext) ? q.structureToNext : 'ground', ...(station ? { name: text(q.name, '名称未定') } : {}), ...(Number.isInteger(q.linkedStationCode) ? { linkedStationCode: q.linkedStationCode } : {}), ...links(station && q.transfers), ...runs(station && q.through) } as Point;
+        return { id: id(q.id), lng: q.lng, lat: q.lat, kind: station ? 'station' : 'via', structureToNext: Object.hasOwn(STRUCTURES, q.structureToNext) ? q.structureToNext : 'ground', ...(station ? { name: text(q.name, '名称未定') } : {}), ...(Number.isInteger(q.linkedStationCode) ? { linkedStationCode: q.linkedStationCode } : {}), ...links(station && q.transfers), ...runs(station && q.through), ...(station && q.express === true ? { express: true } : {}) } as Point;
       }) };
     return hasDuplicate(line) ? bad('同じ位置の点が連続しています') : line;
   }) };

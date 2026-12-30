@@ -1,5 +1,5 @@
-import { measure, meters, runSeconds, SPEED } from './calc';
-import { LINK, type Line, type LineStyle, type Structure } from './model';
+import { expressStops, measure, meters, rides, runSeconds, SPEED } from './calc';
+import { LINK, type Line, type Structure } from './model';
 
 /** 500mメッシュ1つ。pop: 居住者、rail: そのうち鉄道で通勤・通学する人、emp: そこで働く人、edu: そのうち学校・学習支援（通学先の代わりの目安）、shop: そのうち宿泊・飲食・生活関連・娯楽（買い物や外食で来る人の目安） */
 export interface Cell { lng: number; lat: number; pop: number; rail: number; emp: number; edu: number; shop: number }
@@ -12,6 +12,8 @@ export interface Params {
   perPop: number; perRail: number; perEmp: number; perEdu: number; perShop: number;
   /** 新駅ができて新しく生まれる、買い物・外食客の割合（今いる分に対して） */
   induce: number;
+  /** 急行・快速が停まる駅の、利用者の倍率 */
+  express: number;
   /** 既存駅の利用者のうち、この路線に乗る割合（路線数で割った取り分に掛ける） */
   transferShare: number;
   /** 乗り換え1回の時間（分）。歩きと待ち */
@@ -67,12 +69,6 @@ export function buildCost(l: Line, p: Params) {
   return { km, st, track: track * p.costScale, stations: stations * p.costScale, extra: (track + stations) * p.extra * p.costScale, total: (track + stations) * (1 + p.extra) * p.costScale };
 }
 
-/** 駅間の乗車時間（分）。環状線は短い方を通る */
-function rideMinutes(l: Line) {
-  const legs = [...measure(l).legs.values()].map(d => runSeconds(d, l.style) + SPEED[l.style as LineStyle].dwell), n = l.points.filter(q => q.kind === 'station').length, sum = (a: number, b: number) => { let s = 0; for (let k = a; k < b; k++) s += legs[k % legs.length]; return s; };
-  return (i: number, j: number) => { const [a, b] = i < j ? [i, j] : [j, i], one = sum(a, b); return (l.loop && legs.length === n ? Math.min(one, sum(b, a + n)) : one) / 60; };
-}
-
 export interface Result { riders: number; /** 近くの駅から歩いて移る人と、新駅の買い物・外食客（どちらも1日の乗り降り、内訳） */ moved: { code: number; to: string; riders: number }[]; /** 「つなぐ」でつないだ駅から乗り換えてくる人（1日の利用者。riders に含む） */ joined: { code: number; id: string; walk: number; riders: number }[]; visit: number; /** 直通先から乗り通す人（riders に含む） */ through: number; /** 駅間ごとの1日の通過人数（両方向） */ loads: { from: string; to: string; riders: number }[]; stations: { id: string; name: string; riders: number; linked: boolean }[]; diverted: number; saved: number; cost: ReturnType<typeof buildCost>; userBenefit: number; revenue: number; operating: number; benefitPV: number; costPV: number; bcr: number }
 /** 直通先。stops は端の駅に近い順の、直通先の沿線の駅。change はその駅での乗り換え時間（分、分かっているとき） */
 export interface Through { stops: Stop[]; change?: number; /** 乗り入れる駅から先の、同じ路線の駅（近い順）。乗り入れずにそのまま乗って行ける */ beyond?: Stop[]; /** 乗り入れる実在の駅と、その駅で数える路線名 */ at?: number; line?: string }
@@ -81,7 +77,9 @@ export interface Ends { start?: Through; end?: Through; at?: Through[][] }
 /** 概算。riders は1日にこの路線に乗る人数、金額は億円（年額または現在価値） */
 export function simulate(l: Line, area: Area, stopOf: (code: number | undefined) => Stop | undefined, p: Params, ends: Ends = {}, all: Stop[] = []): Result | null {
   const st = l.points.filter(q => q.kind === 'station'); if (st.length < 2) return null;
-  const cost = buildCost(l, p), pot = potentials(st.map(q => ({ lng: q.lng, lat: q.lat, code: q.linkedStationCode })), area, p), ride = rideMinutes(l);
+  const cost = buildCost(l, p), pot = potentials(st.map(q => ({ lng: q.lng, lat: q.lat, code: q.linkedStationCode })), area, p), times = rides(l), ride = (i: number, j: number) => times[i][j];
+  // 急行・快速が停まる駅は、同じ条件の駅より多く使われる
+  const fast = new Set(expressStops(l)), lift = (i: number) => (fast.has(i) ? p.express : 1);
   // 駅の力: 新駅は徒歩圏の全員、既存駅は現在の利用者のうち1路線分の取り分
   // 新駅では、買い物・外食客が今より増える分を上乗せする
   st.forEach((q, i) => { if (stopOf(q.linkedStationCode)) return; const more = pot[i].visit * p.induce; pot[i].visit += more; pot[i].riders += more; });
@@ -101,9 +99,9 @@ export function simulate(l: Line, area: Area, stopOf: (code: number | undefined)
     const own = stopOf(st[t.i].linkedStationCode) ? part.find(m => m.i === t.i && m.code === t.s.code)?.n ?? 0 : pot[t.i].riders, sum = ties.filter(o => o.s === t.s).reduce((a, o) => a + o.w, 0);
     t.n = t.w * Math.max(0, ((t.s.riders ?? 0) / (t.s.lines + 1)) * p.transferShare * rest(t.i, t.s) - t.w * own) * (t.w / sum); // 2つの駅から同じ駅につないだら分け合う
   }
-  const mass = st.map((q, i) => { const s = stopOf(q.linkedStationCode); if (s && ended[i]) return Math.min(s.riders ?? 0, pot[i].riders); // 直通先の人は下で別に数える
+  const mass = st.map((q, i) => lift(i) * (() => { const s = stopOf(q.linkedStationCode); if (s && ended[i]) return Math.min(s.riders ?? 0, pot[i].riders); // 直通先の人は下で別に数える
     if (!s) return pot[i].riders; const share = (Math.max(s.riders ?? 0, pot[i].riders) / (s.lines + 1)) * p.transferShare, left = rest(i, s);
-    return (left < 1 ? Math.max(share * left, Math.min(share, pot[i].riders)) : share) + nearby[i]; });
+    return (left < 1 ? Math.max(share * left, Math.min(share, pot[i].riders)) : share) + nearby[i]; })());
   // 新駅の近くの人が、いま最寄りの駅まで余分にかけている時間。徒歩かバスの速い方で、手前に住む人もいるので6割とみる
   const access = st.map(q => { if (stopOf(q.linkedStationCode)) return 0; const near = area.stops(q.lng, q.lat, 5000).map(s => meters([s.lng, s.lat], [q.lng, q.lat])), d = near.length ? Math.min(...near) : 5000; return Math.min(d / 80, 6 + d / 200) * 0.6; });
   const boards = st.map(() => 0), legs = st.map(() => 0), add = (a: number, b: number, t: number) => { for (let k = a; k < b; k++) legs[k % st.length] += t; };
@@ -122,12 +120,12 @@ export function simulate(l: Line, area: Area, stopOf: (code: number | undefined)
       trips += t; savedSum += t * s; boards[i] += t; boards[j] += t; load(i, j, t);
     });
   });
-  const moved = part.filter(m => !ended[m.i] && mass[m.i] > 0).map(m => ({ code: m.code, to: st[m.i].name ?? '', riders: boards[m.i] * m.n / mass[m.i] })).filter(m => m.riders >= 50).sort((a, b) => b.riders - a.riders);
+  const moved = part.filter(m => !ended[m.i] && mass[m.i] > 0).map(m => ({ code: m.code, to: st[m.i].name ?? '', riders: boards[m.i] * lift(m.i) * m.n / mass[m.i] })).filter(m => m.riders >= 50).sort((a, b) => b.riders - a.riders);
   // 乗り換え客を、ほかの利用者を減らさずに上乗せする。行き先の割り振りは、その駅から乗る人と同じ。もともと鉄道の利用者なので、便益は割り引かない
   // n は乗る・降るの合計。片方は相手の駅の人数に入っているので、増える利用者はその半分（mass の数え方と同じ）
   const extra = st.map(() => 0); let transfer = 0, eased = 0;
   const joined = ties.map(t => {
-    const { w, sum } = spread(t.i), all = sum ? (t.n / 2) * (1 - Math.exp(-sum / 40000)) * p.demandScale : 0;
+    const { w, sum } = spread(t.i), all = sum ? lift(t.i) * (t.n / 2) * (1 - Math.exp(-sum / 40000)) * p.demandScale : 0;
     st.forEach((b, j) => {
       if (!w[j]) return; const n = (all * w[j]) / sum, before = slow(st[t.i], b) + p.oldWait + access[j], after = ride(t.i, j) + p.wait + walkMinutes(t.d);
       transfer += n; eased += n * Math.max(0, before - after); extra[t.i] += n; extra[j] += n; load(t.i, j, n);
@@ -169,10 +167,11 @@ export function simulate(l: Line, area: Area, stopOf: (code: number | undefined)
 /**
  * 標準の前提。
  * 乗降の係数は、既存駅のうち1路線だけの1,423駅の乗降客数に合うよう求めた値（人口そのものは効かず、鉄道通勤通学者で説明できた。飲食・娯楽で働く人は、ほかの職場の約8倍効く）。
+ * 急行停車駅の倍率は、私鉄8路線の1路線だけの駅138駅で、急行停車駅が同じ条件の各停駅の約1.9倍使われていたことから。もともと利用が多い駅に停めている分もあるので、差の半分ほどにした。
  * 移動時間・直通・取り分の値は、開業済み9路線の実績と、京葉線の現在の通過人数、国の事業評価2件（有楽町線・南北線の延伸）に照らして選んだ。test/sim.test.ts を参照。
  */
 export const DEFAULTS: Params = {
-  perPop: 0, perRail: 3.6, perEmp: 0.4, perEdu: 1.3, perShop: 3.2, induce: 0.2, transferShare: 1, change: 8, choice: 5, reach: 25, diverted: 0.8,
+  perPop: 0, perRail: 3.6, perEmp: 0.4, perEdu: 1.3, perShop: 3.2, induce: 0.2, express: 1.5, transferShare: 1, change: 8, choice: 5, reach: 25, diverted: 0.8,
   oldSpeed: 35, oldWait: 6, detour: 1.25, wait: 3,
   perKm: { ground: 70, elevated: 130, tunnel: 400 }, perStation: { ground: 10, elevated: 30, tunnel: 200 }, extra: 0.1,
   timeValue: 51.1, fare: 200, operating: 5, rate: 0.04, years: 30, buildYears: 8, demandScale: 1, costScale: 1,
