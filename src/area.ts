@@ -33,9 +33,9 @@ export const stopOf = (code: number | undefined) => (code === undefined ? undefi
 const CHANGE: Record<string, number> = { 'JR京葉線|東京': 12.5 };
 const nameOf = new Map(REAL.map(s => [s.code, s.name]));
 /** その駅から直通できる路線と方面。id は「路線名|端の駅の番号」 */
-export function throughOptions(code: number): { id: string; label: string; through: Through }[] {
+export function throughOptions(code: number): { id: string; label: string; line: string; to: string; through: Through }[] {
   return (routes as number[][]).flatMap((r, i) => {
     const at = r.indexOf(code), line = stations.lines[i]; if (at < 0 || line.includes('新幹線')) return [];
-    return [r.slice(0, at).reverse(), r.slice(at + 1)].filter(s => s.length).map(s => { const end = s[s.length - 1]; return { id: `${line}|${end}`, label: `${line}（${nameOf.get(end)}方面）`, through: { stops: s.map(c => byCode.get(c)!), change: CHANGE[`${line}|${nameOf.get(code)}`] } }; });
+    const sides = [r.slice(0, at).reverse(), r.slice(at + 1)]; return sides.filter(s => s.length).map(s => { const end = s[s.length - 1]; return { id: `${line}|${end}`, label: `${line}（${nameOf.get(end)}方面）`, line, to: nameOf.get(end)!, through: { at: code, line, beyond: sides[s === sides[0] ? 1 : 0].map(c => byCode.get(c)!), stops: s.map(c => byCode.get(c)!), change: CHANGE[`${line}|${nameOf.get(code)}`] } }; });
   });
 }

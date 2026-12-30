@@ -4,7 +4,7 @@ import { linesAt, reverse } from './edit';
 import { COLORS, STRUCTURES, STYLES, type Line, type LineStyle, type Project, type Structure } from './model';
 import { realStation } from './real';
 import { passes, stroke } from './rail';
-import { simPanel } from './simpanel';
+import { simPanel, throughNames } from './simpanel';
 
 const SWATCHES = ['#3c4043', '#4b4e52', '#e4605e', '#c8102e', '#e0761a', '#c79a00', '#2f8f4e', '#1f6b4f', '#0085c7', '#23408f', '#7a4fa3', '#c2478b'];
 const preview = (s: LineStyle, color: string) => {
@@ -48,7 +48,7 @@ function detail(h: Host, a: Line) {
     const st = p.kind === 'station', others = st ? linesAt(h.project, p).filter(l => l !== a) : [], leg = m.legs.get(i), last = i === n - 1 && !(a.loop && n > 2);
     const real = st ? realStation(p.linkedStationCode) : undefined, via = [...others.map(l => l.name), ...(real ? (p.id === h.selected ? real.lines : [`実在の${real.lines.length}路線`]) : []), ...(p.transfers ?? []).flatMap(c => { const s = realStation(c); return s ? [`${s.name}駅`] : []; })];
     const row = el('li', { className: `pt ${st ? 'st' : 'via'}${p.id === h.selected ? ' sel' : ''}` },
-      el('button', { type: 'button', className: 'name', 'data-k': 'p' + p.id, onclick: () => h.pick(p.id) }, el('span', { textContent: st ? p.name! : '通過点' }), via.length > 0 && el('small', { textContent: '乗換 ' + via.join('・') })));
+      el('button', { type: 'button', className: 'name', 'data-k': 'p' + p.id, onclick: () => h.pick(p.id) }, el('span', { textContent: st ? p.name! : '通過点' }), via.length > 0 && el('small', { textContent: '乗換 ' + via.join('・') }), !!p.through?.length && el('small', { textContent: '直通 ' + throughNames(a, p).join('・') })));
     if (last) return [row];
     return [row, el('li', { className: 'seg-row' }, el('select', { 'data-k': 's' + p.id, 'aria-label': `${st ? p.name : '通過点'}から次までの構造`, onchange: (e: Event) => { p.structureToNext = (e.target as HTMLSelectElement).value as Structure; h.commit(); } }, ...Object.entries(STRUCTURES).map(([v, t]) => el('option', { value: v, textContent: t, selected: v === p.structureToNext }))),
       leg !== undefined && el('small', { textContent: `次の駅まで ${km(leg)}・${mins(runSeconds(leg, a.style))}` }))];

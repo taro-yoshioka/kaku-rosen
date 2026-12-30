@@ -3,11 +3,11 @@ import maplibregl, { type MapMouseEvent, type MapTouchEvent } from 'maplibre-gl'
 import 'maplibre-gl/dist/maplibre-gl.css';
 import './app.css';
 import { smooth, toLngLat, toXY } from './curve';
-import { hasDuplicate, linesAt, makePoint, newLine, nextStationName, removePoint, settleTransfers, siblings, toggleKind, toggleTransfer } from './edit';
+import { hasDuplicate, linesAt, makePoint, newLine, nextStationName, removePoint, settleTransfers, siblings, toggleKind, toggleThrough, toggleTransfer } from './edit';
 import { build } from './geo';
 import type { Line, Point } from './model';
 import { type Host, renderPanel } from './panel';
-import { linkable, linkGain, linkPanel, onAssumptions, stationForecast } from './simpanel';
+import { connectHost, forgetOldThrough, linkable, linkGain, linkPanel, moveOldThrough, stationForecast, throughGain, type Run, type Tab } from './simpanel';
 import { distanceTo, nearestReal, realStation } from './real';
 import { RailLayer } from './rail';
 import { SAMPLE } from './sample';
@@ -23,7 +23,7 @@ const active = () => store.project.lines.find(l => l.id === activeId);
 /** 置いた直後の駅。続けて置く邪魔にならないよう、選び直すまで予想を控えめに出す */
 let placed: string | null = null;
 /** 「つなぐ」の一覧を開いている駅 */
-let linking: string | null = null;
+let linking: string | null = null, tab: Tab = 'transfer';
 const point = (id: string | null) => active()?.points.find(p => p.id === id);
 
 /* ---------- 地図 ---------- */
@@ -49,7 +49,7 @@ function drawMap() {
   const d = build(store.project.lines), a = active();
   rails.setRuns(d.tracks, d.platforms); set('names', d.names); set('stations', d.stations);
   set('handles', { type: 'FeatureCollection', features: clean || !a?.visible ? [] : a.points.map(p => ({ type: 'Feature', properties: { kind: p.kind, color: a.color, sel: p.id === selected }, geometry: { type: 'Point', coordinates: [p.lng, p.lat] } })) });
-  const at = a?.visible && !clean ? point(linking) : undefined, near = at ? linkable(a!, at) : [], tie = (p: Point, s: { lng: number; lat: number }): GeoJSON.Feature => ({ type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: [[p.lng, p.lat], [s.lng, s.lat]] } });
+  const at = a?.visible && !clean ? point(linking) : undefined, near = at ? linkable(a!, at).filter(n => n.on || tab === 'transfer') : [], tie = (p: Point, s: { lng: number; lat: number }): GeoJSON.Feature => ({ type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: [[p.lng, p.lat], [s.lng, s.lat]] } });
   const dot = (s: { name: string; lng: number; lat: number }, on: boolean): GeoJSON.Feature => ({ type: 'Feature', properties: { name: s.name, on }, geometry: { type: 'Point', coordinates: [s.lng, s.lat] } });
   set('links', { type: 'FeatureCollection', features: clean || !a?.visible ? [] : [...a.points.filter(p => p !== at).flatMap(p => (p.transfers ?? []).flatMap(c => { const s = realStation(c); return s ? [tie(p, s), dot(s, true)] : []; })), ...near.flatMap(n => (n.on ? [tie(at!, n.s), dot(n.s, true)] : [dot(n.s, false)]))] });
   drawGhost();
@@ -99,7 +99,7 @@ function realAt(at: XYp, r = reach()) {
 map.on('click', e => { if (clean) return; if (linking) return tapLink(e.point); if (mode === 'select') choose(e.point); else place(e); });
 /** 「つなぐ」の一覧を開いている間は、地図の上の駅でもつなげる。何もない所なら一覧を閉じる */
 function tapLink(at: XYp) {
-  const p = point(linking), hit = p && linkable(active()!, p).map(n => { const q = map.project([n.s.lng, n.s.lat]); return { n, r: Math.hypot(q.x - at.x, q.y - at.y) }; }).filter(x => x.r <= Math.max(14, reach())).sort((x, y) => x.r - y.r)[0];
+  const p = point(linking), hit = p && tab === 'transfer' && linkable(active()!, p).map(n => { const q = map.project([n.s.lng, n.s.lat]); return { n, r: Math.hypot(q.x - at.x, q.y - at.y) }; }).filter(x => x.r <= Math.max(14, reach())).sort((x, y) => x.r - y.r)[0];
   if (hit) return connect(hit.n.s.code);
   linking = null; render();
 }
@@ -107,6 +107,11 @@ function connect(code: number) {
   const a = active(), p = point(linking); if (!a || !p) return;
   const on = toggleTransfer(store.project, p, code), name = realStation(code)?.name, gain = on ? linkGain(a, p, code) : ''; store.commit();
   toast(on ? `「${p.name}」と${name}駅をつなぎました${gain ? `（${gain}）` : ''}` : `${name}駅とのつながりを外しました`);
+}
+function runInto(r: Run) {
+  const a = active(), p = point(linking); if (!a || !p) return;
+  const on = toggleThrough(p, r.id), gain = on ? throughGain(a, p, r.id) : ''; store.commit();
+  toast(on ? `「${p.name}」から${r.line}（${r.to}）に乗り入れます${gain ? `（${gain}）` : ''}` : `${r.line}（${r.to}）への乗り入れをやめました`);
 }
 function choose(at: XYp) {
   const a = active(), own = a?.visible ? nearest(a.points, at) : undefined;
@@ -193,14 +198,14 @@ const host: Host = {
 function drawForecast() {
   if (linking !== selected) linking = null;
   const list = $('#plink'), t = clean ? undefined : point(linking), focus = list.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.code : undefined, top = list.scrollTop;
-  list.hidden = !t; list.replaceChildren(...(t ? linkPanel(active()!, t, linkable(active()!, t), connect) : [])); list.scrollTop = top; if (focus) list.querySelector<HTMLElement>(`[data-code="${focus}"]`)?.focus({ preventScroll: true });
+  list.hidden = !t; list.replaceChildren(...(t ? linkPanel(active()!, t, tab, { tab(k) { tab = k; list.scrollTop = 0; render(); }, transfer: connect, through: runInto }) : [])); list.scrollTop = top; if (focus) list.querySelector<HTMLElement>(`[data-code="${CSS.escape(focus)}"]`)?.focus({ preventScroll: true });
   $('#plinkb').setAttribute('aria-expanded', String(!!t));
   const a = active(), p = point(selected), box = $('#pcast'), kids = a && p && !clean ? stationForecast(a, p, linesAt(store.project, p).filter(l => l !== a)) : [];
   if (placed !== selected) placed = null;
   const show = t ? [] : !placed ? kids : matchMedia('(max-width:760px)').matches ? [] : kids.slice(0, 1);
   box.replaceChildren(...show); box.hidden = !show.length;
 }
-onAssumptions(drawForecast);
+connectHost({ changed: drawForecast, lines: () => store.project.lines, choose(id) { host.pick(id); linking = id; tab = 'through'; render(); reveal(); } });
 function render() {
   if (!active()) activeId = null;
   const p = point(selected); if (!p) selected = null;
@@ -237,7 +242,7 @@ $('#point').onsubmit = e => { e.preventDefault(); nameBox.blur(); };
 const removeSelected = () => { const a = active(); if (!a || !selected) return; const i = a.points.findIndex(p => p.id === selected); removePoint(a, selected); selected = null; if (hasDuplicate(a)) { store.revert(); return toast(`前後の点が同じ位置のため、${i + 1}番目の点は削除できません`); } store.commit(); };
 $('#pdel').onclick = removeSelected;
 $('#pkind').onclick = () => { const p = point(selected); if (p) { toggleKind(store.project, p); store.commit(); } };
-$('#plinkb').onclick = () => { linking = linking ? null : selected; placed = null; render(); reveal(); };
+$('#plinkb').onclick = () => { linking = linking ? null : selected; tab = 'transfer'; placed = null; render(); reveal(); };
 $('#pclose').onclick = () => { selected = null; render(); };
 addEventListener('keydown', e => {
   if ((e.target as HTMLElement).matches('input:not([type=checkbox]),select')) return;
@@ -245,6 +250,8 @@ addEventListener('keydown', e => {
   else if (e.key === 'Delete' || e.key === 'Backspace') removeSelected();
   else if (e.key === 'Escape') { if (linking) linking = null; else if (selected) selected = null; else mode = 'select'; render(); }
 });
+if (moveOldThrough(store.project.lines)) store.adopt();
+if (!store.saveFailed) forgetOldThrough();
 render();
 if (store.loadError) toast('前回のデータを読み込めなかったため、新しく始めます');
 Object.assign(window, { __map: map }); // 自動テスト用
