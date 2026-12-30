@@ -17,7 +17,8 @@ function load(): Settings {
       perKm: { ground: within(km.ground, 1, 2000, d.perKm.ground), elevated: within(km.elevated, 1, 2000, d.perKm.elevated), tunnel: within(km.tunnel, 1, 2000, d.perKm.tunnel) } };
   } catch { return d; }
 }
-let set = load(), open = false, more = false;
+/** open は編集画面、viewOpen は路線図の下の「採算シミュレーション」の開閉 */
+let set = load(), open = false, viewOpen = true, more = false;
 const save = () => { try { localStorage.setItem(KEY, JSON.stringify(set)); } catch { /* 前提が残らないだけなので続ける */ } };
 const people = (n: number) => (n >= 10000 ? `${(n / 10000).toFixed(1)}万人` : `${(Math.round(n / 100) * 100).toLocaleString()}人`);
 const oku = (n: number) => (Math.abs(n) >= 100 ? (Math.round(n / 10) * 10).toLocaleString() : n.toFixed(n < 10 ? 1 : 0)) + '億円';
@@ -115,17 +116,17 @@ export function linkPanel(a: Line, p: Point, tab: Tab, on: { tab(t: Tab): void; 
   if (!runs.length) return [head, el('span', { textContent: '乗り入れられる路線がありません。実在の駅に重ねて置くか、「乗り換え」で近くの駅とつなぐと選べます。' })];
   return [head, rowList(runs.map(r => { const c = !!p.through?.includes(r.id); return { key: r.id, name: r.line, note: r.to + (r.id.startsWith('~') ? '・架空路線' : ''), label: `${r.line}（${r.to}）${c ? 'への乗り入れをやめる' : 'に乗り入れる'}`, on: c, act: c ? 'やめる' : '乗り入れる', gain: () => throughGain(a, p, r.id), toggle: () => on.through(r) }; }))];
 }
-function result(a: Line): (Node | string)[] {
+function result(a: Line, view = false): (Node | string)[] {
   const { st, runs, r } = forecast(a);
   if (!r) return [el('p', { className: 'note', textContent: '駅を2つ以上置くと計算できます。' })];
   const g = range(r), stat = (t: string, v: string, s: string) => el('div', {}, el('dt', { textContent: t }), el('dd', { textContent: v }), el('small', { textContent: s }));
-  const line = (t: string, v: string) => el('tr', {}, el('th', { scope: 'row', textContent: t }), el('td', { textContent: v })), max = Math.max(1, ...r.stations.map(s => s.riders));
+  const line = (t: string, v: string) => el('tr', {}, el('th', { scope: 'row', textContent: t }), el('td', { textContent: v }));
   const moved = r.moved.reduce((t, m) => t + m.riders, 0), joined = r.joined.reduce((t, j) => t + j.riders, 0), busy = r.loads.reduce((x, y) => (y.riders > x.riders ? y : x)), ok = r.bcr >= 1, b = (x: number) => Math.max(0, x).toFixed(1);
   const built = KEYS.filter(k => r.cost.km[k] > 0.005).map(k => `${STRUCTURES[k]}${r.cost.km[k].toFixed(1)}km`).join('・');
   // 実在の駅のすぐそばにあるのに、つながっていない駅。新駅として計算されるので知らせる
   const loose = st.filter((p, i) => !runs[i].length && !stopOf(p.linkedStationCode) && !p.transfers?.length && nearestReal(p.lng, p.lat)[0]?.d < 350).map(p => p.name);
   return [
-    loose.length ? el('p', { className: 'loose', textContent: `${loose.join('・')}は、近くに実在の駅がありますが、つながっていないため新駅として計算しています。乗り換えられるようにするには、その駅を選んで「つなぐ」を押してください。` }) : '',
+    loose.length ? el('p', { className: 'loose', textContent: `${loose.join('・')}は、近くに実在の駅がありますが、つながっていないため新駅として計算しています。乗り換えられるようにするには、${view ? '「編集」を押してから、' : ''}その駅を選んで「つなぐ」を押してください。` }) : '',
     el('div', { className: `bcr ${ok ? 'ok' : 'low'}` }, el('span', { textContent: '費用便益比（B/C）' }), el('strong', { textContent: Math.max(0, r.bcr).toFixed(2) }), el('small', { textContent: `幅 ${b(g.bcr[0])}〜${b(g.bcr[1])}。1.0以上で、効果が費用を上回る計算です` })),
     el('dl', { className: 'sim' }, stat('利用者（1日）', people(r.riders), `幅 ${people(g.riders[0])}〜${people(g.riders[1])}`), stat('建設費', oku(r.cost.total), `幅 ${oku(g.cost[0])}〜${oku(g.cost[1])}`),
       stat('最も混む区間', people(busy.riders), `${busy.from}〜${busy.to}の1日の通過人数`), stat('直通先から乗り通す人', r.through ? people(r.through) : '—', runs.some(x => x.length) ? '利用者に含む' : '乗り入れ先を選ぶと計算')),
@@ -134,15 +135,23 @@ function result(a: Line): (Node | string)[] {
       r.visit > 0 && line('新駅の買い物・外食などの乗り降り', `1日${people(r.visit)}`), joined > 0 && line('「つなぐ」でつないだ駅からの乗り換え客（利用者に含む）', `1日${people(joined)}`), moved > 0 && line('停まらない近くの駅から移る人の乗り降り', `1日${people(moved)}`),
       line('短縮時間（1人平均）', `${r.saved.toFixed(1)}分`), line('時間短縮の効果', `年${oku(r.userBenefit)}`), line('運賃収入（鉄道に新しく移る人の分）', `年${oku(r.revenue)}`), line('運行・維持の費用', `年${oku(r.operating)}`),
       line(`便益の合計（${set.years}年分の現在価値）`, oku(r.benefitPV)), line('費用の合計（現在価値）', oku(r.costPV)))),
-    el('details', {}, el('summary', { textContent: '駅ごとの乗り降り（1日）' }), el('ol', { className: 'bars' }, ...r.stations.map(s => el('li', {}, el('span', { textContent: s.name }), el('i', { style: `width:${(s.riders / max) * 100}%` }), el('small', { textContent: people(s.riders) }))))),
+    view ? '' : el('details', {}, el('summary', { textContent: '駅ごとの乗り降り（1日）' }), stationBars(r)),
     r.moved.length ? el('details', {}, el('summary', { textContent: '近くの駅から移る人（1日の乗り降り）' }), el('ol', { className: 'bars' }, ...r.moved.slice(0, 12).map(m => el('li', {}, el('span', { textContent: `${realStation(m.code)?.name ?? ''} → ${m.to}` }), el('i', { style: `width:${(m.riders / r.moved[0].riders) * 100}%` }), el('small', { textContent: people(m.riders) }))))) : '',
   ];
 }
 
-/** 路線の編集欄に入れる「採算シミュレーション」 */
-export function simPanel(a: Line): HTMLElement {
+const stationBars = (r: Result) => { const max = Math.max(...r.stations.map(s => s.riders), 1); return el('ol', { className: 'bars' }, ...r.stations.map(s => el('li', {}, el('span', { textContent: s.name }), el('i', { style: `width:${(s.riders / max) * 100}%` }), el('small', { textContent: people(s.riders) })))); };
+/** 路線図の下に出す、駅ごとの乗降者数の予想と採算シミュレーション */
+export function forecastView(a: Line): Node[] {
+  if (a.points.filter(p => p.kind === 'station').length < 2) return [];
+  const box = el('section', { id: 'riders', 'aria-label': '乗降者数の予想' }), draw = () => { const { r } = forecast(a); box.hidden = !r; if (!r) return; const [low, high] = range(r).riders.map(x => (r.riders ? x / r.riders : 0).toFixed(1).replace('.0', '')); box.replaceChildren(el('h3', { textContent: '乗降者数の予想（1日）' }), el('p', { className: 'note', textContent: `「${a.name}」の分です。おおよその予想で、${low}〜${high}倍の幅があります。` }), stationBars(r)); };
+  draw(); return [box, simPanel(a, draw)];
+}
+/** 「採算シミュレーション」。viewed を渡すと路線図の下に出す形（駅の乗り入れ先は選べない）になり、前提を変えるたびに呼ぶ */
+export function simPanel(a: Line, viewed?: () => void): HTMLElement {
+  const shown = () => (viewed ? viewOpen : open);
   const out = el('div', { id: 'simout', 'aria-live': 'polite' }), form = el('div', {}), st = a.points.filter(p => p.kind === 'station');
-  const draw = () => out.replaceChildren(...result(a)), change = () => { save(); draw(); host.changed(); };
+  const draw = () => out.replaceChildren(...result(a, !!viewed)), change = () => { save(); draw(); viewed?.(); host.changed(); };
   const slider = (t: string, k: string, min: number, max: number, step: number, get: () => number, put: (v: number) => void, show: (v: number) => string) => {
     const v = el('output', { textContent: show(get()) });
     return el('label', { className: 'slide' }, el('span', { textContent: t }), v, el('input', { type: 'range', min: String(min), max: String(max), step: String(step), value: String(get()), 'data-k': k, oninput: (e: Event) => { put(+(e.target as HTMLInputElement).value); v.textContent = show(get()); change(); } }));
@@ -152,7 +161,7 @@ export function simPanel(a: Line): HTMLElement {
     const x = (v: number) => `×${v.toFixed(1)}`;
     form.replaceChildren(
       // 乗り入れ先は駅ごとに選ぶ。両端と、選んである途中の駅を並べる
-      ...(st.length < 2 ? [] : st.flatMap((p, i) => { const end = !a.loop && (i === 0 || i === st.length - 1), names = throughNames(a, p); return names.length || (end && throughs(a, p).length) ? [el('div', { className: 'row' }, el('span', {}, `${p.name}の乗り入れ先`, el('small', { textContent: names.join('、') || 'なし' })), el('button', { type: 'button', 'data-k': 'th' + (end ? (i ? 1 : 0) : p.id), 'aria-label': `${p.name}の乗り入れ先を選ぶ`, textContent: '選ぶ', onclick: () => host.choose(p.id) }))] : []; })),
+      ...(viewed || st.length < 2 ? [] : st.flatMap((p, i) => { const end = !a.loop && (i === 0 || i === st.length - 1), names = throughNames(a, p); return names.length || (end && throughs(a, p).length) ? [el('div', { className: 'row' }, el('span', {}, `${p.name}の乗り入れ先`, el('small', { textContent: names.join('、') || 'なし' })), el('button', { type: 'button', 'data-k': 'th' + (end ? (i ? 1 : 0) : p.id), 'aria-label': `${p.name}の乗り入れ先を選ぶ`, textContent: '選ぶ', onclick: () => host.choose(p.id) }))] : []; })),
       el('details', { open: more, ontoggle: (e: Event) => { more = (e.target as HTMLDetailsElement).open; } }, el('summary', { textContent: '前提を変える' }),
         slider('利用者の多さ', 'sd', 0.5, 2, 0.1, () => set.demand, v => { set.demand = v; }, x), slider('建設費の高さ', 'sc', 0.5, 2, 0.1, () => set.cost, v => { set.cost = v; }, x),
         slider('既存の鉄道から移る人の割合', 'sv', 0, 1, 0.05, () => set.diverted, v => { set.diverted = v; }, v => `${Math.round(v * 100)}%`),
@@ -172,7 +181,7 @@ export function simPanel(a: Line): HTMLElement {
       a.style === 'shinkansen' ? el('p', { className: 'note', textContent: '新幹線は長距離客が中心なので、この計算には向きません。' }) : '',
       el('p', { className: 'note credit' }, '出典: 「令和2年国勢調査」「令和3年経済センサス‐活動調査」の地域メッシュ統計（総務省・経済産業省、', link('https://www.e-stat.go.jp/gis', 'e-Stat'), '）、', link('https://nlftp.mlit.go.jp/ksj/', '国土数値情報 駅別乗降客数'), '（国土交通省、CC BY 4.0）を加工して作成。割引率と時間の価値は', link('https://www.mlit.go.jp/common/000224631.pdf', '鉄道プロジェクトの評価手法マニュアル（2026年改訂版）'), 'の値です。'));
   };
-  const body = el('div', { className: 'simbody' }), box = el('details', { id: 'sim', open, ontoggle: () => { if (box.open === open) return; open = box.open; if (open) fill(); } }, el('summary', { 'data-k': 'sim', textContent: '採算シミュレーション' }), body);
-  if (open) fill();
+  const body = el('div', { className: 'simbody' }), box = el('details', { id: 'sim', open: shown(), ontoggle: () => { if (box.open === shown()) return; if (viewed) viewOpen = box.open; else open = box.open; if (box.open) fill(); } }, el('summary', { 'data-k': 'sim', textContent: '採算シミュレーション' }), body);
+  if (shown()) fill();
   return box;
 }

@@ -84,3 +84,4 @@ body.clean{grid-template-columns:1fr}body.clean aside,body.clean #modes,body.cle
 #view{border-top:1px solid #d3d9de;margin-top:14px;padding-top:12px}#viewhead{display:flex;gap:10px;align-items:center;justify-content:space-between}#viewhead h2{font-size:17px;margin:0;min-width:0;overflow-wrap:anywhere}
 #edit{flex:none;background:#1668c7;border-color:#1668c7;color:#fff;font-weight:700;padding:6px 18px}#edit:hover{background:#0f56a8}
 #diagram{display:block;width:100%;max-width:420px;height:auto;margin:4px 0 16px}#diagram .more{cursor:pointer}
+#riders{border-top:1px solid #d3d9de;margin-top:18px;padding-top:14px}#riders h3{font-size:14px;margin:0}#riders .note{margin:2px 0 8px}#view #sim{margin-top:14px}
