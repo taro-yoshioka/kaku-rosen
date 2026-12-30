@@ -3,7 +3,7 @@ import { el } from './dom';
 import { linesAt } from './edit';
 import type { Line, Project } from './model';
 import { realStation } from './real';
-import { throughNames } from './simpanel';
+import { forecastView, throughNames } from './simpanel';
 
 /** 路線図の1駅分。bar は急行の帯がこの駅にあるか、from / to は帯の始まりと終わり */
 export interface Stop { name: string; express: boolean; bar: boolean; from: boolean; to: boolean; fiction: { name: string; color: string }[]; real: string[]; through: string[] }
@@ -75,9 +75,9 @@ function draw(a: Line, stops: Stop[]): SVGElement {
 export function diagram(p: Project, a: Line, on: { edit(): void; fit(): void }): HTMLElement {
   const m = measure(a), stops = diagramStops(p, a), all = expressSeconds(a), quick = all !== undefined && all < m.seconds - 30 ? all : undefined; // 端まで乗って早くならない急行の時間は出さない
   const time = !m.legs.size ? '' : quick === undefined ? `・${mins(m.seconds)}` : `・各停${mins(m.seconds)}・急行${mins(quick)}`;
-  return el('section', { id: 'view', 'aria-label': `${a.name}の路線図` },
+  return el('section', { id: 'view', 'aria-label': `${a.name}の路線図と予想`, style: `--line:${a.color}` },
     el('div', { id: 'viewhead' }, el('h2', { textContent: a.name }), el('button', { type: 'button', id: 'edit', 'data-k': 'edit', onclick: on.edit }, '編集')),
     el('p', { className: 'note', textContent: stops.length ? `${km(m.total)}・${stops.length}駅${time}` : '駅がまだありません。「編集」を押すと、地図に駅を置けます。' }),
     stops.length > 0 && draw(a, stops),
-    stops.length > 0 && el('button', { type: 'button', 'data-k': 'fit', onclick: on.fit }, '地図で路線全体を表示'));
+    stops.length > 0 && el('button', { type: 'button', 'data-k': 'fit', onclick: on.fit }, '地図で路線全体を表示'), ...forecastView(a));
 }
