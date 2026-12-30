@@ -1,4 +1,5 @@
 import { expressSeconds, expressStops, km, measure, mins, runSeconds, SPEED } from './calc';
+import { diagram } from './diagram';
 import { el, type Child, type Props } from './dom';
 import { linesAt, reverse } from './edit';
 import { COLORS, STRUCTURES, STYLES, type Line, type LineStyle, type Project, type Structure } from './model';
@@ -12,9 +13,9 @@ const preview = (s: LineStyle, color: string) => {
   c.width = 56 * r; c.height = 16 * r; g.scale(r, r);
   const p = passes(s, 'ground', color, 14); stroke(g, [[0, 8], [56, 8]], 0, [...p.under, ...p.over]); return c;
 };
-export interface Host { project: Project; active: Line | undefined; selected: string | null; commit(): void; activate(id: string | null): void; pick(id: string): void; add(): void; sample(): void; fit(l: Line): void; snap: boolean; toast(m: string): void }
+export interface Host { project: Project; /** 編集中の路線 */ active: Line | undefined; /** 一覧で選んだ、路線図を出す路線 */ viewed: Line | undefined; selected: string | null; commit(): void; view(id: string | null): void; edit(id: string): void; pick(id: string): void; add(): void; sample(): void; fit(l: Line): void; snap: boolean; toast(m: string): void }
 
-let down = false, pending: (() => void) | null = null;
+let down = false, pending: (() => void) | null = null, shown = '';
 addEventListener('pointerdown', () => { down = true; }, true);
 for (const t of ['pointerup', 'pointercancel']) addEventListener(t, () => { down = false; setTimeout(() => { const f = pending; pending = null; f?.(); }); }, true);
 /** 入力欄から直接ボタンを押したときに押し損ねないよう、押している間は作り直しを待つ */
@@ -22,20 +23,24 @@ export function renderPanel(box: HTMLElement, h: Host) {
   pending = () => {
     const k = (document.activeElement as HTMLElement | null)?.dataset?.k, top = box.scrollTop;
     box.replaceChildren(...content(h)); box.scrollTop = top;
+    // 路線や画面が切り替わったら、一覧の下に出した内容の先頭を見せる
+    const now = h.active ? 'e' + h.active.id : h.viewed ? 'v' + h.viewed.id : '', head = box.querySelector<HTMLElement>('#detail,#view');
+    if (now !== shown && head) { const y = head.getBoundingClientRect().top - box.getBoundingClientRect().top; if (y < 0 || y + 160 > box.clientHeight) box.scrollTop += y; }
+    shown = now;
     if (k) box.querySelector<HTMLElement>(`[data-k="${CSS.escape(k)}"]`)?.focus({ preventScroll: true });
   };
   if (!down) setTimeout(() => { if (down) return; const f = pending; pending = null; f?.(); });
 }
 function content(h: Host): Child[] & Node[] {
-  const { project: p, active: a } = h, out: Node[] = [];
+  const { project: p, active: a, viewed: v } = h, out: Node[] = [];
+  out.push(el('div', { className: 'wrap' }, el('button', { type: 'button', id: 'add', 'data-k': 'add', onclick: () => h.add() }, '＋ 路線を追加'), !p.lines.length && el('button', { type: 'button', id: 'sample', onclick: () => h.sample() }, 'サンプルを読み込む')));
   out.push(el('ul', { id: 'lines' }, ...p.lines.map(l => el('li', {},
-    el('button', { type: 'button', className: 'line', 'data-k': 'l' + l.id, 'aria-current': l === a, onclick: () => h.activate(l.id) }, preview(l.style, l.color), el('span', { textContent: l.name }), el('small', { textContent: km(measure(l).total) })),
+    el('button', { type: 'button', className: 'line', 'data-k': 'l' + l.id, 'aria-current': l === (a ?? v), onclick: () => h.view(l.id) }, preview(l.style, l.color), el('span', { textContent: l.name }), el('small', { textContent: km(measure(l).total) })),
     el('button', { type: 'button', className: 'eye', 'data-k': 'v' + l.id, 'aria-pressed': l.visible, 'aria-label': `${l.name}を地図に表示`, textContent: l.visible ? '表示中' : '非表示', onclick: () => { l.visible = !l.visible; h.commit(); } })))));
   if (!p.lines.length) out.push(el('p', { className: 'note', textContent: '地図をタップすると最初の駅が置かれ、続けてタップすると線がつながります。' }));
-  else if (!a) out.push(el('p', { className: 'note', textContent: '路線名か、地図の上の路線を選ぶと編集できます。' }));
-  out.push(el('div', { className: 'wrap' }, el('button', { type: 'button', id: 'add', 'data-k': 'add', onclick: () => h.add() }, '＋ 路線を追加'), !p.lines.length && el('button', { type: 'button', id: 'sample', onclick: () => h.sample() }, 'サンプルを読み込む')));
-  out.push(el('label', { className: 'check' }, el('input', { type: 'checkbox', 'data-k': 'snap', checked: h.snap, onchange: (e: Event) => { h.snap = (e.target as HTMLInputElement).checked; } }), '実在の駅の近くなら、その駅に重ねて置く'));
+  else if (!a && !v) out.push(el('p', { className: 'note', textContent: '路線名か、地図の上の路線を選ぶと、路線図を表示します。' }));
   if (a) out.push(detail(h, a));
+  else if (v) out.push(diagram(p, v, { edit: () => h.edit(v.id), fit: () => h.fit(v) }));
   const link = (href: string, t: string) => el('a', { href, target: '_blank', rel: 'noopener', textContent: t });
   out.push(el('p', { className: 'note credit' }, '実在の駅のデータ: ', link('https://github.com/Seo-4d696b75/station_database', 'station_database（Seo-4d696b75）'), 'を関東の範囲に絞って使用。', link('https://creativecommons.org/licenses/by-sa/4.0/deed.ja', 'CC BY-SA 4.0'), '。位置や路線は最新でない場合があります。'));
   return out;
@@ -63,9 +68,10 @@ function detail(h: Host, a: Line) {
     el('div', { className: 'colors', role: 'group', 'aria-label': '路線の色' }, ...SWATCHES.map(c => el('button', { type: 'button', 'data-k': 'c' + c, style: `background:${c}`, 'aria-label': `色 ${c}`, 'aria-pressed': c === a.color, onclick: () => setColor(c) })), el('input', { type: 'color', value: a.color, 'data-k': 'cc', 'aria-label': '好きな色を選ぶ', onchange: (e: Event) => setColor((e.target as HTMLInputElement).value) })),
     el('dl', {}, stat('総距離', n > 1 ? km(m.total) : '—'), stat('駅数', String(m.stations)), stat(quick ? '各停' : '所要時間', m.legs.size ? mins(m.seconds) : '—'), quick !== undefined && stat('急行', mins(quick))),
     el('p', { className: 'note', textContent: `所要時間は、最高${sp.max}km/h、加減速${sp.acc}km/h/s、途中駅の停車${sp.dwell}秒で${quick ? '走る' : '全駅に停まる'}場合の目安です。` }),
+    el('label', { className: 'check' }, el('input', { type: 'checkbox', 'data-k': 'snap', checked: h.snap, onchange: (e: Event) => { h.snap = (e.target as HTMLInputElement).checked; } }), '実在の駅の近くなら、その駅に重ねて置く'),
     simPanel(a),
     n > 1 && all, n > 1 && el('p', { className: 'note', id: 'exnote', textContent: marked && !expressStops(a).length ? (marked < 2 ? '急行の停車駅を2つ以上選ぶと、急行が走ります。' : '全駅に停まるので、各停と同じ計算です。急行が通過する駅を残してください。') : '駅名の右の「急行」を押すと、急行・快速の停車駅になります。' }), el('ol', { id: 'points' }, ...rows),
     el('label', { className: 'check' }, el('input', { type: 'checkbox', 'data-k': 'loop', checked: a.loop, disabled: n < 3, onchange: (e: Event) => { a.loop = (e.target as HTMLInputElement).checked; h.commit(); } }), '環状線にする（最後の点と最初の点をつなぐ）'),
     el('div', { className: 'wrap' }, btn('路線全体を表示', 'fit', () => h.fit(a), { disabled: !n }), btn('反対側から延ばす', 'rev', () => { reverse(a); h.commit(); h.toast('始点と終点を入れ替えました。次の駅は反対側につながります'); }, { disabled: n < 2 || a.loop }),
-      btn('路線を削除', 'del', () => { h.project.lines = h.project.lines.filter(l => l !== a); h.activate(null); h.commit(); h.toast(`「${a.name}」を削除しました。「元に戻す」で復元できます`); }, { className: 'danger' })));
+      btn('路線を削除', 'del', () => { h.project.lines = h.project.lines.filter(l => l !== a); h.view(null); h.commit(); h.toast(`「${a.name}」を削除しました。「元に戻す」で復元できます`); }, { className: 'danger' })));
 }

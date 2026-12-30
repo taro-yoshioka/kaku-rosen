@@ -16,7 +16,8 @@ import { addStationIcons, BASES, mapStyle, type Base } from './style';
 
 const $ = <T extends HTMLElement = HTMLElement>(s: string) => document.querySelector<T>(s)!;
 type Mode = 'station' | 'via' | 'select';
-let mode: Mode = 'station', activeId: string | null = null, selected: string | null = null, clean = false, ready = false, cursor: maplibregl.LngLat | null = null;
+/** activeId は編集中の路線、viewId は一覧で選んで路線図を出している路線（編集中は同じ） */
+let mode: Mode = 'station', activeId: string | null = null, viewId: string | null = null, selected: string | null = null, clean = false, ready = false, cursor: maplibregl.LngLat | null = null;
 const store = new Store(() => render());
 if (store.project.lines.length) mode = 'select';
 const active = () => store.project.lines.find(l => l.id === activeId);
@@ -117,10 +118,11 @@ function choose(at: XYp) {
   const a = active(), own = a?.visible ? nearest(a.points, at) : undefined;
   if (own) return pick(own.id);
   const others = store.project.lines.filter(l => l !== a && l.visible), st = nearest(stationsOf(others), at);
+  if (st && !a) { viewId = others.find(l => l.points.includes(st))!.id; return render(); }
   if (st) { activeId = others.find(l => l.points.includes(st))!.id; return pick(st.id); }
   if (a && hitLine(a, at)) { selected = null; return render(); }
   const l = others.map(l => ({ l, h: hitLine(l, at) })).filter(x => x.h).sort((x, y) => x.h!.d - y.h!.d)[0]?.l;
-  if (l) activeId = l.id;
+  if (l) { if (a) activeId = l.id; else viewId = l.id; }
   selected = null; render();
 }
 function place(e: MapMouseEvent) {
@@ -189,7 +191,9 @@ const host: Host = {
   get project() { return store.project; }, get active() { return active(); }, get selected() { return selected; },
   get snap() { return snap; }, set snap(v) { snap = v; try { localStorage.setItem('kanto-rail-snap', v ? '1' : '0'); } catch { /* この画面の間だけ有効 */ } },
   commit: () => store.commit(), toast,
-  activate(id) { activeId = id; selected = null; render(); },
+  get viewed() { return store.project.lines.find(l => l.id === viewId); },
+  view(id) { activeId = null; viewId = id; selected = null; mode = 'select'; render(); },
+  edit(id) { activeId = id; selected = null; render(); $('#done').focus({ preventScroll: true }); },
   pick(id) { const p = point(id); selected = id; placed = null; render(); if (p && !map.getBounds().contains([p.lng, p.lat])) map.easeTo({ center: [p.lng, p.lat], offset: [0, -60] }); else reveal(); },
   add() { activeId = newLine(store.project).id; selected = null; mode = 'station'; store.commit(); },
   sample() { store.project.lines = structuredClone(SAMPLE); activeId = null; selected = null; mode = 'select'; store.commit(); map.jumpTo({ center: [139.78, 35.64], zoom: 12 }); },
@@ -214,11 +218,11 @@ function drawForecast() {
 }
 connectHost({ changed: drawForecast, lines: () => store.project.lines, choose(id) { host.pick(id); linking = id; tab = 'through'; render(); reveal(); } });
 function render() {
-  if (!active()) activeId = null;
+  if (!active()) activeId = null; else viewId = activeId;
   const p = point(selected); if (!p) selected = null;
   if (linking !== selected) linking = null;
   drawMap(); renderPanel($('#panel'), host);
-  document.body.classList.toggle('clean', clean); $('#clean').setAttribute('aria-pressed', String(clean)); $('#clean').textContent = clean ? '編集に戻る' : '地図だけ見る';
+  document.body.classList.toggle('clean', clean); $('#clean').setAttribute('aria-pressed', String(clean)); $('#clean').textContent = clean ? (active() ? '編集に戻る' : '一覧に戻る') : '地図だけ見る';
   for (const b of document.querySelectorAll<HTMLElement>('[data-mode]')) b.setAttribute('aria-pressed', String(b.dataset.mode === mode));
   $<HTMLButtonElement>('#undo').disabled = !store.canUndo; $<HTMLButtonElement>('#redo').disabled = !store.canRedo;
   $('#saved').textContent = store.saveFailed ? '保存できていません' : store.project.lines.length ? '自動保存済み' : '';
@@ -227,7 +231,7 @@ function render() {
   if (p) { const s = p.kind === 'station', i = $<HTMLInputElement>('#pname'); i.hidden = !s; $('#pvia').hidden = s; if (i.dataset.id !== p.id || document.activeElement !== i) i.value = p.name ?? ''; i.dataset.id = p.id; $('#pkind').firstChild!.textContent = s ? '通過点に' : '駅に'; $('#plinkb').hidden = !s; }
   drawForecast();
   const n = active()?.points.length ?? 0;
-  $('#hint').textContent = clean || p ? '' : mode === 'select' && !active() ? (store.project.lines.length ? '路線をタップすると編集できます' : '「駅を置く」を選ぶと路線を引けます') : mode === 'select' ? '駅・点・線をタップで選択、選んだ路線の点はドラッグで移動' : !active() && store.project.lines.length ? '地図をタップすると、新しい路線が始まります' : !n ? '地図をタップして最初の駅を置いてください' : mode === 'via' ? 'タップで線を曲げます。線の上をタップすると途中に点を足せます' : 'タップで次の駅。ほかの路線の駅をタップすると乗換駅になります';
+  $('#hint').textContent = clean || p ? '' : mode === 'select' && !active() ? (host.viewed ? '' : store.project.lines.length ? '路線をタップすると路線図を表示します' : '「駅を置く」を選ぶと路線を引けます') : mode === 'select' ? '駅・点・線をタップで選択、選んだ路線の点はドラッグで移動' : !active() && store.project.lines.length ? '地図をタップすると、新しい路線が始まります' : !n ? '地図をタップして最初の駅を置いてください' : mode === 'via' ? 'タップで線を曲げます。線の上をタップすると途中に点を足せます' : 'タップで次の駅。ほかの路線の駅をタップすると乗換駅になります';
 }
 for (const b of document.querySelectorAll<HTMLElement>('[data-mode]')) b.onclick = () => { mode = b.dataset.mode as Mode; selected = null; render(); };
 for (const [id, [name]] of Object.entries(BASES)) {

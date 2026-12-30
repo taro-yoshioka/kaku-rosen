@@ -38,7 +38,7 @@ body.clean{grid-template-columns:1fr}body.clean aside,body.clean #modes,body.cle
 @media(max-width:760px){body{grid-template-columns:minmax(0,1fr);grid-template-rows:58% 42%}body.clean{grid-template-rows:1fr}aside{border-left:0;border-top:1px solid #d3d9de}#bar{gap:6px;right:48px}.seg button{padding:7px 8px;font-size:13px}#hint{display:none}#point{bottom:34px;width:calc(100% - 16px)}#pname{flex:1;width:0;font-size:16px}#lname{font-size:17px}.eye{padding:10px 6px}.pt .name{padding:9px 6px}.seg-row select{padding:7px}#toast{top:150px}}
 .pt .name{flex-wrap:wrap}.pt .name small{white-space:normal}.credit{margin-top:18px}.credit a{color:#1668c7}
 .maplibregl-ctrl-attrib{font-size:11px}@media(max-width:760px){.maplibregl-ctrl-attrib{font-size:9px}.maplibregl-ctrl-bottom-left{bottom:16px}#point{bottom:48px}}
-#head{align-items:center;min-height:50px}#state{display:flex;gap:10px;align-items:center}
+#head{align-items:center;min-height:58px}#state{display:flex;gap:10px;align-items:center}
 #done{background:#1668c7;border-color:#1668c7;color:#fff;font-weight:700;padding:6px 16px}#done:hover{background:#0f56a8}
 .via .name::before{width:7px;height:7px;border:0;background:var(--line);margin:0 2.5px}
 #sim { border: 1px solid #d5d9de; border-radius: 8px; padding: 0 12px; }
@@ -80,3 +80,7 @@ body.clean{grid-template-columns:1fr}body.clean aside,body.clean #modes,body.cle
 .pt.st{display:flex;gap:6px;align-items:flex-start}.pt.st .name{flex:1;min-width:0}.ex{flex:none;font-size:12px;padding:4px 8px;margin-top:3px;color:#5b6670}.ex[aria-pressed=true],.ex[aria-pressed=true]:hover{background:#c8102e;border-color:#c8102e;color:#fff;font-weight:700}
 .exbox{display:flex;gap:8px;align-items:center;padding:4px 0}#exnote{margin:10px 0 0}
 @media(max-width:760px){.ex{padding:9px 10px}}
+#panel>.wrap{margin:2px 0 8px}#lines .line{min-height:36px}
+#view{border-top:1px solid #d3d9de;margin-top:14px;padding-top:12px}#viewhead{display:flex;gap:10px;align-items:center;justify-content:space-between}#viewhead h2{font-size:17px;margin:0;min-width:0;overflow-wrap:anywhere}
+#edit{flex:none;background:#1668c7;border-color:#1668c7;color:#fff;font-weight:700;padding:6px 18px}#edit:hover{background:#0f56a8}
+#diagram{display:block;width:100%;max-width:420px;height:auto;margin:4px 0 16px}#diagram .more{cursor:pointer}
