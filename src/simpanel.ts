@@ -1,3 +1,4 @@
+import { expressStops } from './calc';
 import { AREA, STOPS, stopOf, throughOptions } from './area';
 import { el } from './dom';
 import { nearestReal, realStation, type RealStation } from './real';
@@ -5,14 +6,14 @@ import { LINK, stationKey, STRUCTURES, type Line, type Point, type Structure } f
 import { DEFAULTS, range, simulate, walkMinutes, type Params, type Result, type Through } from './sim';
 
 const KEY = 'kanto-rail-sim', KEYS = Object.keys(STRUCTURES) as Structure[];
-interface Settings { induce: number; station: number; demand: number; cost: number; diverted: number; rate: number; years: number; perKm: Record<Structure, number> }
-const standard = (): Settings => ({ induce: DEFAULTS.induce, station: DEFAULTS.perStation.tunnel, demand: 1, cost: 1, diverted: DEFAULTS.diverted, rate: DEFAULTS.rate, years: DEFAULTS.years, perKm: { ...DEFAULTS.perKm } });
+interface Settings { induce: number; express: number; station: number; demand: number; cost: number; diverted: number; rate: number; years: number; perKm: Record<Structure, number> }
+const standard = (): Settings => ({ induce: DEFAULTS.induce, express: DEFAULTS.express, station: DEFAULTS.perStation.tunnel, demand: 1, cost: 1, diverted: DEFAULTS.diverted, rate: DEFAULTS.rate, years: DEFAULTS.years, perKm: { ...DEFAULTS.perKm } });
 const within = (v: unknown, a: number, b: number, d: number) => (typeof v === 'number' && v >= a && v <= b ? v : d);
 function load(): Settings {
   const d = standard();
   try {
     const s = JSON.parse(localStorage.getItem(KEY) ?? '{}') as Partial<Settings>, km = (s.perKm ?? {}) as Partial<Record<Structure, number>>;
-    return { induce: within(s.induce, 0, 1, d.induce), station: within(s.station, 1, 2000, d.station), demand: within(s.demand, 0.5, 2, 1), cost: within(s.cost, 0.5, 2, 1), diverted: within(s.diverted, 0, 1, d.diverted), rate: within(s.rate, 0.01, 0.04, d.rate), years: s.years === 50 ? 50 : 30,
+    return { induce: within(s.induce, 0, 1, d.induce), express: within(s.express, 1, 2.5, d.express), station: within(s.station, 1, 2000, d.station), demand: within(s.demand, 0.5, 2, 1), cost: within(s.cost, 0.5, 2, 1), diverted: within(s.diverted, 0, 1, d.diverted), rate: within(s.rate, 0.01, 0.04, d.rate), years: s.years === 50 ? 50 : 30,
       perKm: { ground: within(km.ground, 1, 2000, d.perKm.ground), elevated: within(km.elevated, 1, 2000, d.perKm.elevated), tunnel: within(km.tunnel, 1, 2000, d.perKm.tunnel) } };
   } catch { return d; }
 }
@@ -20,7 +21,7 @@ let set = load(), open = false, more = false;
 const save = () => { try { localStorage.setItem(KEY, JSON.stringify(set)); } catch { /* 前提が残らないだけなので続ける */ } };
 const people = (n: number) => (n >= 10000 ? `${(n / 10000).toFixed(1)}万人` : `${(Math.round(n / 100) * 100).toLocaleString()}人`);
 const oku = (n: number) => (Math.abs(n) >= 100 ? (Math.round(n / 10) * 10).toLocaleString() : n.toFixed(n < 10 ? 1 : 0)) + '億円';
-const params = (): Params => ({ ...DEFAULTS, demandScale: set.demand, costScale: set.cost, diverted: set.diverted, rate: set.rate, years: set.years, perKm: set.perKm, induce: set.induce, perStation: { ...DEFAULTS.perStation, tunnel: set.station } });
+const params = (): Params => ({ ...DEFAULTS, demandScale: set.demand, costScale: set.cost, diverted: set.diverted, rate: set.rate, years: set.years, perKm: set.perKm, induce: set.induce, express: set.express, perStation: { ...DEFAULTS.perStation, tunnel: set.station } });
 
 /** 画面側とのつなぎ。changed: 前提を変えたとき、lines: 全部の架空路線、choose: 駅の乗り入れ先を選ぶ画面を開く */
 let host = { changed: () => {}, lines: (): Line[] => [], choose: (_: string) => {} };
@@ -70,7 +71,8 @@ export function stationForecast(a: Line, p: Point, others: Line[]): Node[] {
   const change = forecast(a).r?.joined.filter(j => j.id === p.id) ?? [], sum = change.reduce((t, j) => t + j.riders, 0);
   const now = stopOf(p.linkedStationCode)?.riders, key = stationKey(p);
   const more = others.flatMap(l => { const q = l.points.find(x => x.kind === 'station' && stationKey(x) === key), o = q && of(l, q.id); return o ? [`${l.name} ${people(o.n)}`] : []; });
-  return [el('span', {}, '乗降者数の予想 ', el('strong', { textContent: `1日 ${people(m.n)}` })), el('small', { textContent: `幅 ${people(m.g[0])}〜${people(m.g[1])}。「${a.name}」の分` }),
+  const fast = p.express && expressStops(a).length > 0;
+  return [el('span', {}, '乗降者数の予想 ', el('strong', { textContent: `1日 ${people(m.n)}` })), el('small', { textContent: `幅 ${people(m.g[0])}〜${people(m.g[1])}。「${a.name}」の分${fast ? `。急行停車駅として${set.express.toFixed(1)}倍` : ''}` }),
     ...(change.length ? [el('small', { textContent: `うち乗り換え客: 1日 ${people(sum)}（${change.map(j => realStation(j.code)?.name).join('・')}から）` })] : p.transfers?.length ? [el('small', { textContent: `${p.transfers.map(c => realStation(c)?.name).join('・')}とつないでいます。${ended(a, p) ? 'この駅は直通先を選んでいるため、乗り換え客は直通の人数に含めています' : 'この路線が停まる駅なので、乗り換え客は加えていません'}` })] : []),
     ...(p.through?.length ? [el('small', { textContent: `乗り入れ: ${throughNames(a, p).join('、')}` })] : []),
     ...(more.length ? [el('small', { textContent: `ほかの架空路線: ${more.join('、')}` })] : []), ...(now ? [el('small', { textContent: `実在の駅の現在の乗降客数: 1日 ${people(now)}` })] : [])];
@@ -155,6 +157,7 @@ export function simPanel(a: Line): HTMLElement {
         slider('利用者の多さ', 'sd', 0.5, 2, 0.1, () => set.demand, v => { set.demand = v; }, x), slider('建設費の高さ', 'sc', 0.5, 2, 0.1, () => set.cost, v => { set.cost = v; }, x),
         slider('既存の鉄道から移る人の割合', 'sv', 0, 1, 0.05, () => set.diverted, v => { set.diverted = v; }, v => `${Math.round(v * 100)}%`),
         slider('新駅で新しく生まれる買い物・外食客', 'si', 0, 1, 0.1, () => set.induce, v => { set.induce = v; }, v => `+${Math.round(v * 100)}%`),
+        slider('急行・快速停車駅の利用者', 'sx', 1, 2.5, 0.1, () => set.express, v => { set.express = v; }, x),
         ...KEYS.map(k => el('label', { className: 'row' }, el('span', { textContent: `${STRUCTURES[k]}の単価（億円/km）` }), el('input', { type: 'number', min: '1', max: '2000', step: '10', value: String(set.perKm[k]), 'data-k': 'u' + k, onchange: (e: Event) => { const i = e.target as HTMLInputElement; set.perKm[k] = within(i.valueAsNumber, 1, 2000, set.perKm[k]); i.value = String(set.perKm[k]); change(); } }))),
         el('label', { className: 'row' }, el('span', { textContent: '地下駅1つの費用（億円）' }), el('input', { type: 'number', min: '1', max: '2000', step: '10', value: String(set.station), 'data-k': 'ust', onchange: (e: Event) => { const i = e.target as HTMLInputElement; set.station = within(i.valueAsNumber, 1, 2000, set.station); i.value = String(set.station); change(); } })),
         pick('計算する期間', 'sy', [['30', '30年'], ['50', '50年']], String(set.years), v => { set.years = +v; }), pick('割引率', 'sr', [['0.04', '4%（国の標準）'], ['0.02', '2%'], ['0.01', '1%']], String(set.rate), v => { set.rate = +v; }),
@@ -164,8 +167,8 @@ export function simPanel(a: Line): HTMLElement {
   const fill = () => {
     controls(); draw();
     body.replaceChildren(out, form,
-      el('p', { className: 'note', textContent: '遊ぶための概算です。実際の事業判断には使えません。利用者数は、駅の徒歩圏に住む鉄道通勤・通学者と、そこで働く人、既存駅の乗降客数から推計しています。駅で乗り入れ先を選ぶと、その沿線の各駅から乗り通す人と、途中の駅で乗り換えて先へ行く人を加えます。途中の駅での乗り入れは、どちらの方向にも直通できるとみます。買い物や外食で来る人は、飲食・娯楽などの店で働く人の数から見積もっています。通学先の人数は、学校などで働く人の数から見積もっています。「つなぐ」でつないだ駅からは、その駅の利用者を路線の数で割った分のうち、歩く距離が長いほど少ない割合が乗り換えてくるとみます。' }),
-      el('p', { className: 'note', textContent: '含まないもの: 将来の人口変化、混雑の緩和、既存路線の減収、直通先のさらに先から来る人、乗り入れ先に選んでいない架空路線との乗り継ぎ、空港利用。各駅停車だけの路線とし、急行の追い越し設備と、つないだ駅への連絡通路、乗り入れのための線路の接続は建設費に入れていません。地上の単価、運行費、平均運賃、鉄道から移る割合、新しく生まれる買い物客の割合は、根拠となる資料がなく仮に置いた値です。' }),
+      el('p', { className: 'note', textContent: '遊ぶための概算です。実際の事業判断には使えません。利用者数は、駅の徒歩圏に住む鉄道通勤・通学者と、そこで働く人、既存駅の乗降客数から推計しています。駅で乗り入れ先を選ぶと、その沿線の各駅から乗り通す人と、途中の駅で乗り換えて先へ行く人を加えます。途中の駅での乗り入れは、どちらの方向にも直通できるとみます。買い物や外食で来る人は、飲食・娯楽などの店で働く人の数から見積もっています。通学先の人数は、学校などで働く人の数から見積もっています。急行・快速停車駅の利用者の倍率は、私鉄8路線の急行停車駅が、同じ条件の各停駅の約1.9倍使われていたことから、もともと利用が多い分を割り引いて標準を1.5倍にしました。各停駅の利用者が減る分や、各停が通過待ちで遅くなる分は入れていません。「つなぐ」でつないだ駅からは、その駅の利用者を路線の数で割った分のうち、歩く距離が長いほど少ない割合が乗り換えてくるとみます。' }),
+      el('p', { className: 'note', textContent: '含まないもの: 将来の人口変化、混雑の緩和、既存路線の減収、直通先のさらに先から来る人、乗り入れ先に選んでいない架空路線との乗り継ぎ、空港利用。急行の追い越し設備、つないだ駅への連絡通路、乗り入れのための線路の接続は建設費に入れていません。地上の単価、運行費、平均運賃、鉄道から移る割合、新しく生まれる買い物客の割合は、根拠となる資料がなく仮に置いた値です。' }),
       a.style === 'shinkansen' ? el('p', { className: 'note', textContent: '新幹線は長距離客が中心なので、この計算には向きません。' }) : '',
       el('p', { className: 'note credit' }, '出典: 「令和2年国勢調査」「令和3年経済センサス‐活動調査」の地域メッシュ統計（総務省・経済産業省、', link('https://www.e-stat.go.jp/gis', 'e-Stat'), '）、', link('https://nlftp.mlit.go.jp/ksj/', '国土数値情報 駅別乗降客数'), '（国土交通省、CC BY 4.0）を加工して作成。割引率と時間の価値は', link('https://www.mlit.go.jp/common/000224631.pdf', '鉄道プロジェクトの評価手法マニュアル（2026年改訂版）'), 'の値です。'));
   };

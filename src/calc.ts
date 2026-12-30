@@ -30,3 +30,25 @@ export function measure(l: Line) {
 }
 export const km = (m: number) => (m < 995 ? `${Math.round(m / 10) * 10} m` : `${(m / 1000).toFixed(1)} km`);
 export const mins = (s: number) => { const m = Math.max(1, Math.round(s / 60)); return m < 60 ? `${m}分` : `${Math.floor(m / 60)}時間${m % 60}分`; };
+/** 急行の停車駅から各停に乗り換えるときの時間（分） */
+export const CONNECT = 3;
+/** 急行が停まる駅の順番。2駅以上で、通過する駅もあるときだけ急行が走るとみる */
+export function expressStops(l: Line): number[] {
+  const st = l.points.filter(p => p.kind === 'station'), ex = st.flatMap((p, i) => (p.express ? [i] : [])); return ex.length > 1 && ex.length < st.length ? ex : [];
+}
+/** 駅どうしの乗車時間（分、停車時間込み）。環状線は短い方を通る。急行があれば、各停との乗り継ぎも含めて早い方 */
+export function rides(l: Line): number[][] {
+  const legs = [...measure(l).legs.values()], n = l.points.filter(p => p.kind === 'station').length, dwell = SPEED[l.style].dwell, ring = l.loop && legs.length === n;
+  // stops に停まる列車の、stops どうしの時間
+  const train = (stops: number[]) => {
+    const hop = (a: number, b: number) => { let d = 0; for (let k = a; k < b; k++) d += legs[k % legs.length]; return runSeconds(d, l.style) + dwell; }, m = stops.length, t = stops.slice(0, ring ? m : -1).map((s, k) => hop(s, k === m - 1 ? stops[0] + n : stops[k + 1])), upto = [0]; for (const x of t) upto.push(upto[upto.length - 1] + x);
+    return stops.map((_, i) => stops.map((_, j) => { const one = Math.abs(upto[i] - upto[j]); return (ring ? Math.min(one, upto[m] - one) : one) / 60; }));
+  };
+  const local = train([...Array(n).keys()]), ex = expressStops(l); if (!ex.length) return local;
+  const fast = train(ex), feed = local.map((r, i) => ex.map((_, b) => Math.min(...ex.map((e, a) => (e === i ? 0 : r[e] + CONNECT) + fast[a][b]))));
+  return local.map((r, i) => r.map((t, j) => (i === j ? 0 : Math.min(t, ...ex.map((e, b) => feed[i][b] + (e === j ? 0 : CONNECT + local[e][j]))))));
+}
+/** 始発から終点までの急行の所要時間（秒）。急行がない、または環状線なら undefined */
+export function expressSeconds(l: Line): number | undefined {
+  if (l.loop || !expressStops(l).length) return undefined; const r = rides(l); return r[0][r.length - 1] * 60 - SPEED[l.style].dwell;
+}

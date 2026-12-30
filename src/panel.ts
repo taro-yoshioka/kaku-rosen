@@ -1,4 +1,4 @@
-import { km, measure, mins, runSeconds, SPEED } from './calc';
+import { expressSeconds, expressStops, km, measure, mins, runSeconds, SPEED } from './calc';
 import { el, type Child, type Props } from './dom';
 import { linesAt, reverse } from './edit';
 import { COLORS, STRUCTURES, STYLES, type Line, type LineStyle, type Project, type Structure } from './model';
@@ -42,13 +42,15 @@ function content(h: Host): Child[] & Node[] {
 }
 function detail(h: Host, a: Line) {
   const m = measure(a), n = a.points.length, sp = SPEED[a.style];
+  const quick = expressSeconds(a), marked = a.points.filter(p => p.express).length;
   const btn = (t: string, k: string, fn: () => void, o: Props = {}) => el('button', { type: 'button', textContent: t, 'data-k': k, onclick: fn, ...o });
   const setColor = (c: string) => { a.color = c; h.commit(); };
   const rows = a.points.flatMap((p, i) => {
     const st = p.kind === 'station', others = st ? linesAt(h.project, p).filter(l => l !== a) : [], leg = m.legs.get(i), last = i === n - 1 && !(a.loop && n > 2);
     const real = st ? realStation(p.linkedStationCode) : undefined, via = [...others.map(l => l.name), ...(real ? (p.id === h.selected ? real.lines : [`実在の${real.lines.length}路線`]) : []), ...(p.transfers ?? []).flatMap(c => { const s = realStation(c); return s ? [`${s.name}駅`] : []; })];
     const row = el('li', { className: `pt ${st ? 'st' : 'via'}${p.id === h.selected ? ' sel' : ''}` },
-      el('button', { type: 'button', className: 'name', 'data-k': 'p' + p.id, onclick: () => h.pick(p.id) }, el('span', { textContent: st ? p.name! : '通過点' }), via.length > 0 && el('small', { textContent: '乗換 ' + via.join('・') }), !!p.through?.length && el('small', { textContent: '直通 ' + throughNames(a, p).join('・') })));
+      el('button', { type: 'button', className: 'name', 'data-k': 'p' + p.id, onclick: () => h.pick(p.id) }, el('span', { textContent: st ? p.name! : '通過点' }), via.length > 0 && el('small', { textContent: '乗換 ' + via.join('・') }), !!p.through?.length && el('small', { textContent: '直通 ' + throughNames(a, p).join('・') })),
+      st && el('button', { type: 'button', className: 'ex', 'data-k': 'x' + p.id, 'aria-pressed': !!p.express, 'aria-label': `${p.name}に急行・快速を停める`, textContent: '急行', onclick: () => { if (p.express) delete p.express; else p.express = true; h.commit(); } }));
     if (last) return [row];
     return [row, el('li', { className: 'seg-row' }, el('select', { 'data-k': 's' + p.id, 'aria-label': `${st ? p.name : '通過点'}から次までの構造`, onchange: (e: Event) => { p.structureToNext = (e.target as HTMLSelectElement).value as Structure; h.commit(); } }, ...Object.entries(STRUCTURES).map(([v, t]) => el('option', { value: v, textContent: t, selected: v === p.structureToNext }))),
       leg !== undefined && el('small', { textContent: `次の駅まで ${km(leg)}・${mins(runSeconds(leg, a.style))}` }))];
@@ -59,10 +61,10 @@ function detail(h: Host, a: Line) {
     el('input', { id: 'lname', 'data-k': 'lname', value: a.name, maxLength: 60, 'aria-label': '路線名', autocomplete: 'off', onkeydown: (e: KeyboardEvent) => { if (e.key === 'Enter' && !e.isComposing) (e.target as HTMLElement).blur(); }, onchange: (e: Event) => { a.name = (e.target as HTMLInputElement).value.trim() || a.name; h.commit(); } }),
     el('div', { className: 'styles', role: 'group', 'aria-label': '線種' }, ...(Object.keys(STYLES) as LineStyle[]).map(s => el('button', { type: 'button', 'data-k': 'k' + s, 'aria-pressed': s === a.style, onclick: () => { if (a.color === COLORS[a.style]) a.color = COLORS[s]; a.style = s; h.commit(); } }, preview(s, a.color === COLORS[a.style] ? COLORS[s] : a.color), el('span', { textContent: STYLES[s] })))),
     el('div', { className: 'colors', role: 'group', 'aria-label': '路線の色' }, ...SWATCHES.map(c => el('button', { type: 'button', 'data-k': 'c' + c, style: `background:${c}`, 'aria-label': `色 ${c}`, 'aria-pressed': c === a.color, onclick: () => setColor(c) })), el('input', { type: 'color', value: a.color, 'data-k': 'cc', 'aria-label': '好きな色を選ぶ', onchange: (e: Event) => setColor((e.target as HTMLInputElement).value) })),
-    el('dl', {}, stat('総距離', n > 1 ? km(m.total) : '—'), stat('駅数', String(m.stations)), stat('所要時間', m.legs.size ? mins(m.seconds) : '—')),
-    el('p', { className: 'note', textContent: `所要時間は、最高${sp.max}km/h、加減速${sp.acc}km/h/s、途中駅の停車${sp.dwell}秒で全駅に停まる場合の目安です。` }),
+    el('dl', {}, stat('総距離', n > 1 ? km(m.total) : '—'), stat('駅数', String(m.stations)), stat(quick ? '各停' : '所要時間', m.legs.size ? mins(m.seconds) : '—'), quick !== undefined && stat('急行', mins(quick))),
+    el('p', { className: 'note', textContent: `所要時間は、最高${sp.max}km/h、加減速${sp.acc}km/h/s、途中駅の停車${sp.dwell}秒で${quick ? '走る' : '全駅に停まる'}場合の目安です。` }),
     simPanel(a),
-    n > 1 && all, el('ol', { id: 'points' }, ...rows),
+    n > 1 && all, n > 1 && el('p', { className: 'note', id: 'exnote', textContent: marked && !expressStops(a).length ? (marked < 2 ? '急行の停車駅を2つ以上選ぶと、急行が走ります。' : '全駅に停まるので、各停と同じ計算です。急行が通過する駅を残してください。') : '駅名の右の「急行」を押すと、急行・快速の停車駅になります。' }), el('ol', { id: 'points' }, ...rows),
     el('label', { className: 'check' }, el('input', { type: 'checkbox', 'data-k': 'loop', checked: a.loop, disabled: n < 3, onchange: (e: Event) => { a.loop = (e.target as HTMLInputElement).checked; h.commit(); } }), '環状線にする（最後の点と最初の点をつなぐ）'),
     el('div', { className: 'wrap' }, btn('路線全体を表示', 'fit', () => h.fit(a), { disabled: !n }), btn('反対側から延ばす', 'rev', () => { reverse(a); h.commit(); h.toast('始点と終点を入れ替えました。次の駅は反対側につながります'); }, { disabled: n < 2 || a.loop }),
       btn('路線を削除', 'del', () => { h.project.lines = h.project.lines.filter(l => l !== a); h.activate(null); h.commit(); h.toast(`「${a.name}」を削除しました。「元に戻す」で復元できます`); }, { className: 'danger' })));
