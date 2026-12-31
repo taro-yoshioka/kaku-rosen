@@ -77,9 +77,11 @@ body.clean{grid-template-columns:1fr}body.clean aside,body.clean #modes,body.cle
 .tabs{display:flex;gap:6px;margin-bottom:6px;position:sticky;top:0;background:#fff;padding-bottom:2px}.tabs button{flex:1}#plink .tabs button[aria-pressed=true]{background:#e8f0f9;border-color:#1668c7;color:#0f56a8;font-weight:700}
 #plink li{grid-template-columns:minmax(0,1fr) auto 80px}#plink li:has(.done){grid-template-columns:minmax(0,1fr) auto}#plink li:first-child{border-top:0}#sim .row small{display:block}#sim .row button{flex:none}
 @media(max-width:760px){#plink{max-height:132px}}
-.pt.st{display:flex;gap:6px;align-items:flex-start}.pt.st .name{flex:1;min-width:0}.ex{flex:none;font-size:12px;padding:4px 8px;margin-top:3px;color:#5b6670}.ex[aria-pressed=true],.ex[aria-pressed=true]:hover{background:#c8102e;border-color:#c8102e;color:#fff;font-weight:700}
-.exbox{display:flex;gap:8px;align-items:center;padding:4px 0}#exnote{margin:10px 0 0}
-@media(max-width:760px){.ex{padding:9px 10px}}
+.pt.st{display:flex;flex-wrap:wrap;gap:0 6px;align-items:flex-start}.pt.st .name{flex:1 1 150px;min-width:0}.exs{display:flex;flex-wrap:wrap;gap:4px;padding:3px 0 4px;margin-left:auto}.exs:has(:nth-child(2)){flex:1 0 100%;padding-left:26px}.ex{font-size:12px;padding:4px 8px;color:#5b6670}.ex[aria-pressed=true]{font-weight:700}.ex[aria-pressed=true]:hover{filter:brightness(.92)}
+.exbox{display:flex;flex-wrap:wrap;gap:4px 14px;border:0;margin:0;padding:4px 0}.exbox legend{padding:0;font-size:12px;color:#4d565f}.exbox label{display:flex;gap:6px;align-items:center}
+#trains{border:1px solid #d5d9de;border-radius:8px;padding:10px 12px;margin:12px 0}#trains h3{font-size:14px;margin:0}#trains .note{margin:2px 0 8px}#trains li{display:grid;grid-template-columns:30px minmax(0,1fr) auto auto;gap:4px 8px;align-items:center;margin-bottom:8px}#trains input[type=color]{width:30px;height:30px;padding:0;border:1px solid #d3d9de;border-radius:6px;background:none}.tname{width:100%;min-width:0;border:1px solid #d3d9de;border-radius:6px;padding:5px 8px;font-weight:600}#trains .warn{grid-column:1/-1;color:#8a4b00}
+#detail dl{flex-wrap:wrap;gap:10px 24px}
+@media(max-width:760px){.ex{padding:9px 10px}.tname{font-size:16px}#trains button{padding:8px 10px}}
 #panel>.wrap{margin:2px 0 8px}#lines .line{min-height:36px}
 #view{border-top:1px solid #d3d9de;margin-top:14px;padding-top:12px}#viewhead{display:flex;gap:10px;align-items:center;justify-content:space-between}#viewhead h2{font-size:17px;margin:0;min-width:0;overflow-wrap:anywhere}
 #edit{flex:none;background:#1668c7;border-color:#1668c7;color:#fff;font-weight:700;padding:6px 18px}#edit:hover{background:#0f56a8}
