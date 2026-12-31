@@ -1,7 +1,7 @@
 import { km, measure, mins, trainStops, trainTimes } from './calc';
 import { el } from './dom';
 import { linesAt } from './edit';
-import type { Line, Project } from './model';
+import { LOCAL_COLOR, type Line, type Project } from './model';
 import { realStation } from './real';
 import { forecastView, throughNames } from './simpanel';
 
@@ -72,7 +72,7 @@ function draw(a: Line, stops: Stop[]): SVGElement {
   const band = (bx: number, top: number, bottom: number, fill: string, cls: string) => svg('path', { class: cls, fill, d: `M${bx} ${top + 10}L${bx + BAR} ${top}V${bottom - 4}Q${bx + BAR} ${bottom} ${bx + BAR - 4} ${bottom}H${bx + 4}Q${bx} ${bottom} ${bx} ${bottom - 4}Z` });
   const label = (t: string, bx: number) => svg('g', { 'aria-hidden': 'true' }, ...[...t].map((v, k) => text(v === 'ー' ? '｜' : v, bx + BAR / 2, TOP - 7 - ([...t].length - 1 - k) * 14, 12, { 'text-anchor': 'middle', 'font-weight': 700 })));
   return svg('svg', { id: 'diagram', viewBox: `0 0 ${W} ${height}`, role: 'list', 'aria-label': '停車駅', 'font-family': FONT },
-    ...ties, band(LOCAL, TOP, end, c, 'local'), label('各停', LOCAL), ...bands.flatMap((b, k) => [band(at(k + 1), b.from > 0 ? mids[b.from] - 18 : TOP, a.loop ? end : mids[b.to] + 16, b.color, 'fast'), label(b.name, at(k + 1))]), ...front, a.loop && text(`${stops[0].name}へ戻る`, left, y + 18, 11, { fill: '#3f4a53' })) as SVGElement;
+    ...ties, band(LOCAL, TOP, end, a.localColor ?? LOCAL_COLOR, 'local'), label('各停', LOCAL), ...bands.flatMap((b, k) => [band(at(k + 1), b.from > 0 ? mids[b.from] - 18 : TOP, a.loop ? end : mids[b.to] + 16, b.color, 'fast'), label(b.name, at(k + 1))]), ...front, a.loop && text(`${stops[0].name}へ戻る`, left, y + 18, 11, { fill: '#3f4a53' })) as SVGElement;
 }
 
 /** 選んだ路線の表示。見出しと編集ボタン、縦長の路線図（SVG）。左に駅名、中央に各停と優等列車の帯、右に乗り換えと乗り入れ */

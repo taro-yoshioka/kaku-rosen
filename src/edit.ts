@@ -1,5 +1,5 @@
 import { distanceTo, realStation, suggestName } from './real';
-import { COLORS, LINK, stationKey, STRUCTURES, STYLES, type Line, type LineStyle, type Point, type Project, type Structure, type Train } from './model';
+import { COLORS, LINK, LOCAL_COLOR, stationKey, STRUCTURES, STYLES, type Line, type LineStyle, type Point, type Project, type Structure, type Train } from './model';
 
 export const uid = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);
 export const emptyProject = (): Project => ({ version: 1, name: '架空路線', lines: [], updatedAt: new Date().toISOString() });
@@ -31,7 +31,7 @@ export function toggleKind(p: Project, pt: Point) { if (pt.kind === 'via') { pt.
 export const MAX_TRAINS = 5;
 /** 種別の名前の候補。追加したときは、まだ無いものを上から使う */
 export const TRAIN_NAMES = ['急行', '特急', '快速', '通勤急行', '特別快速', '準急', '区間急行', '通勤特急', '新快速', 'ライナー'];
-const TRAIN_COLORS = ['#c8102e', '#1668c7', '#e0761a', '#2f8f4e', '#7a4fa3', '#c79a00', '#0085c7', '#3c4043'];
+const TRAIN_COLORS = ['#c8102e', '#1668c7', '#e0761a', '#2f8f4e', '#7a4fa3', '#c79a00', '#0085c7', '#d6489b'];
 /** ほかの色と見分けやすい色を選ぶ */
 export function pickColor(used: string[]): string {
   const rgb = (c: string) => [1, 3, 5].map(i => parseInt(c.slice(i, i + 2), 16)), far = (c: string) => Math.min(...used.map(u => Math.hypot(...rgb(c).map((v, i) => v - rgb(u)[i]))));
@@ -40,7 +40,7 @@ export function pickColor(used: string[]): string {
 /** 優等列車の種別を足す。両端の駅に停めておき、途中の駅は選んでもらう */
 export function addTrain(l: Line): Train | null {
   const now = l.trains ?? []; if (now.length >= MAX_TRAINS) return null;
-  const t: Train = { id: uid(), name: TRAIN_NAMES.find(n => !now.some(x => x.name === n))!, color: pickColor([l.color, ...now.map(x => x.color)]) }, st = l.points.filter(p => p.kind === 'station');
+  const t: Train = { id: uid(), name: TRAIN_NAMES.find(n => !now.some(x => x.name === n))!, color: pickColor([l.color, l.localColor ?? LOCAL_COLOR, ...now.map(x => x.color)]) }, st = l.points.filter(p => p.kind === 'station');
   l.trains = [...now, t]; if (!l.loop && st.length > 1) for (const p of [st[0], st[st.length - 1]]) toggleCall(p, t.id); return t;
 }
 export function removeTrain(l: Line, id: string) {
@@ -80,7 +80,7 @@ export function parseProject(d: unknown): Project {
     // 以前の版は「急行」1種類だけで、駅に express: true と保存していた
     const old = (q: Point) => (q as { express?: unknown } | null)?.express === true; if (!trains.length && l.points.some(old)) trains.push({ id: 'express', name: '急行', color: pickColor([color]) });
     const calls = (q: Point) => { const c = Array.isArray(q.calls) ? [...new Set(q.calls)].filter(x => trains.some(t => t.id === x)) : old(q) && trains.some(t => t.id === 'express') ? ['express'] : []; return c.length ? { calls: c } : {}; };
-    const line: Line = { id: id(l.id), name: text(l.name, '名称未定'), color, style, loop: l.loop === true && l.points.length > 2, visible: l.visible !== false, ...(trains.length ? { trains } : {}),
+    const line: Line = { id: id(l.id), name: text(l.name, '名称未定'), color, style, loop: l.loop === true && l.points.length > 2, visible: l.visible !== false, ...(trains.length ? { trains } : {}), ...(typeof l.localColor === 'string' && /^#[0-9a-f]{6}$/i.test(l.localColor) ? { localColor: l.localColor } : {}),
       points: l.points.map(q => {
         if (!q || !Number.isFinite(q.lng) || !Number.isFinite(q.lat) || Math.abs(q.lng) > 180 || Math.abs(q.lat) > 85) return bad('点の位置が読み取れません');
         const station = q.kind === 'station';

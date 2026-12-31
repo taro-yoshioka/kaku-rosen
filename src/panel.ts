@@ -2,7 +2,7 @@ import { km, measure, mins, runSeconds, SPEED, trainStops, trainTimes } from './
 import { diagram } from './diagram';
 import { el, type Child, type Props } from './dom';
 import { addTrain, linesAt, MAX_TRAINS, removeTrain, reverse, toggleCall } from './edit';
-import { COLORS, STRUCTURES, STYLES, type Line, type LineStyle, type Project, type Structure } from './model';
+import { COLORS, LOCAL_COLOR, STRUCTURES, STYLES, type Line, type LineStyle, type Project, type Structure } from './model';
 import { realStation } from './real';
 import { passes, stroke } from './rail';
 import { simPanel, throughNames } from './simpanel';
@@ -62,14 +62,15 @@ function detail(h: Host, a: Line) {
     return [row, el('li', { className: 'seg-row' }, el('select', { 'data-k': 's' + p.id, 'aria-label': `${st ? p.name : '通過点'}から次までの構造`, onchange: (e: Event) => { p.structureToNext = (e.target as HTMLSelectElement).value as Structure; h.commit(); } }, ...Object.entries(STRUCTURES).map(([v, t]) => el('option', { value: v, textContent: t, selected: v === p.structureToNext }))),
       leg !== undefined && el('small', { textContent: `次の駅まで ${km(leg)}・${mins(runSeconds(leg, a.style))}` }))];
   });
-  const trainBox = () => el('section', { id: 'trains', 'aria-label': '優等列車' }, el('h3', { textContent: '優等列車' }),
-    el('p', { className: 'note', textContent: trains.length ? '名前は自由に変えられます。停まる駅は、下の駅の一覧で選びます。' : '急行・特急・快速などを、停車駅を変えて何種類か走らせられます。' }),
-    el('ul', {}, ...trains.map(t => { const n = a.points.filter(p => p.calls?.includes(t.id)).length, ok = running.some(r => r.train === t); return el('li', {},
+  const trainBox = () => el('section', { id: 'trains', 'aria-label': '列車の種別' }, el('h3', { textContent: '列車の種別' }),
+    el('p', { className: 'note', textContent: trains.length ? '優等列車の名前は自由に変えられます。停まる駅は、下の駅の一覧で選びます。' : '急行・特急・快速などを、停車駅を変えて何種類か走らせられます。' }),
+    el('ul', {}, el('li', {},
+      el('input', { type: 'color', value: a.localColor ?? LOCAL_COLOR, 'data-k': 'tlocal', 'aria-label': '各停の色', onchange: (e: Event) => { a.localColor = (e.target as HTMLInputElement).value; h.commit(); } }), el('strong', { textContent: '各停' }), el('small', { textContent: '全駅に停車' })), ...trains.map(t => { const n = a.points.filter(p => p.calls?.includes(t.id)).length, ok = running.some(r => r.train === t); return el('li', {},
       el('input', { type: 'color', value: t.color, 'data-k': 'tc' + t.id, 'aria-label': `${t.name}の色`, onchange: (e: Event) => { t.color = (e.target as HTMLInputElement).value; h.commit(); } }),
       el('input', { type: 'text', className: 'tname', value: t.name, maxLength: 12, 'data-k': 'tn' + t.id, 'aria-label': '種別の名前', autocomplete: 'off', onkeydown: (e: KeyboardEvent) => { if (e.key === 'Enter' && !e.isComposing) (e.target as HTMLElement).blur(); }, onchange: (e: Event) => { t.name = (e.target as HTMLInputElement).value.trim() || t.name; h.commit(); } }),
       el('small', { textContent: `${n}駅に停車` }), btn('削除', 'td' + t.id, () => { removeTrain(a, t.id); h.commit(); h.toast(`「${t.name}」を削除しました。「元に戻す」で復元できます`); }, { className: 'danger', 'aria-label': `${t.name}を削除` }),
       !ok && el('small', { className: 'warn', textContent: n < 2 ? '停車駅を2つ以上選ぶと走ります。' : '全駅に停まるので、各停と同じ扱いです。通過する駅を残してください。' })); })),
-    trains.length < MAX_TRAINS ? btn('＋ 種別を追加', 'tadd', () => { const t = addTrain(a); if (t && matchMedia('(pointer:fine)').matches) wanted = 'tn' + t.id; h.commit(); }) : el('small', { textContent: `種別は${MAX_TRAINS}つまでです。` }));
+    trains.length < MAX_TRAINS ? btn('＋ 優等列車を追加', 'tadd', () => { const t = addTrain(a); if (t && matchMedia('(pointer:fine)').matches) wanted = 'tn' + t.id; h.commit(); }) : el('small', { textContent: `優等列車は${MAX_TRAINS}つまでです。` }));
   const stat = (t: string, v: string) => el('div', {}, el('dt', { textContent: t }), el('dd', { textContent: v }));
   const all = el('select', { 'data-k': 'all', 'aria-label': '全区間の構造をまとめて変更', onchange: (e: Event) => { const v = (e.target as HTMLSelectElement).value as Structure; if (v) { for (const q of a.points) q.structureToNext = v; h.commit(); } } }, el('option', { value: '', textContent: '全区間をまとめて変更' }), ...Object.entries(STRUCTURES).map(([v, t]) => el('option', { value: v, textContent: `すべて${t}` })));
   return el('section', { id: 'detail', 'aria-label': '編集中の路線', style: `--line:${a.color}` },
