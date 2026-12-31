@@ -34,3 +34,6 @@ it('以前の版の「急行」を引き継ぎ、壊れた種別は読み飛ば�
   const { p } = make(), d = JSON.parse(JSON.stringify(p)); for (const i of [0, 3]) d.lines[0].points[i].express = true; const q = parseProject(d); expect(q.lines[0].trains!.map(t => t.name)).toEqual(['急行']); expect(trainStops(q.lines[0])[0].stops).toEqual([0, 3]); expect(JSON.stringify(q)).not.toContain('"express":'); expect(parseProject(JSON.parse(JSON.stringify(q)))).toEqual(q);
   d.lines[0].trains = [null, { id: 'a', name: ' ', color: 'red' }, { id: 'a', name: '重複' }, { id: 3 }]; d.lines[0].points[1].calls = ['a', 'a', 'zz', 5]; const r = parseProject(d).lines[0]; expect(r.trains).toHaveLength(1); expect(r.trains![0].name).toBe('優等列車'); expect(r.points[1].calls).toEqual(['a']); expect(r.points[0].calls).toBeUndefined();
 });
+it('各停の色は保存でき、壊れた値は捨てて標準に戻る', () => {
+  const { p, l } = make(); l.localColor = '#123abc'; const d = JSON.parse(JSON.stringify(p)); expect(parseProject(d)).toEqual(p); d.lines[0].localColor = 'red'; expect('localColor' in parseProject(d).lines[0]).toBe(false);
+});
