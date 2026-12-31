@@ -1,4 +1,4 @@
-import { expressStops, measure, meters, rides, runSeconds, SPEED } from './calc';
+import { measure, meters, rides, runSeconds, SPEED, trainStops } from './calc';
 import { LINK, type Line, type Structure } from './model';
 
 /** 500mメッシュ1つ。pop: 居住者、rail: そのうち鉄道で通勤・通学する人、emp: そこで働く人、edu: そのうち学校・学習支援（通学先の代わりの目安）、shop: そのうち宿泊・飲食・生活関連・娯楽（買い物や外食で来る人の目安） */
@@ -12,7 +12,7 @@ export interface Params {
   perPop: number; perRail: number; perEmp: number; perEdu: number; perShop: number;
   /** 新駅ができて新しく生まれる、買い物・外食客の割合（今いる分に対して） */
   induce: number;
-  /** 急行・快速が停まる駅の、利用者の倍率 */
+  /** 優等列車が停まる駅の、利用者の倍率。何種類停まっても同じ */
   express: number;
   /** 既存駅の利用者のうち、この路線に乗る割合（路線数で割った取り分に掛ける） */
   transferShare: number;
@@ -78,8 +78,8 @@ export interface Ends { start?: Through; end?: Through; at?: Through[][] }
 export function simulate(l: Line, area: Area, stopOf: (code: number | undefined) => Stop | undefined, p: Params, ends: Ends = {}, all: Stop[] = []): Result | null {
   const st = l.points.filter(q => q.kind === 'station'); if (st.length < 2) return null;
   const cost = buildCost(l, p), pot = potentials(st.map(q => ({ lng: q.lng, lat: q.lat, code: q.linkedStationCode })), area, p), times = rides(l), ride = (i: number, j: number) => times[i][j];
-  // 急行・快速が停まる駅は、同じ条件の駅より多く使われる
-  const fast = new Set(expressStops(l)), lift = (i: number) => (fast.has(i) ? p.express : 1);
+  // 優等列車が停まる駅は、同じ条件の駅より多く使われる
+  const fast = new Set(trainStops(l).flatMap(t => t.stops)), lift = (i: number) => (fast.has(i) ? p.express : 1);
   // 駅の力: 新駅は徒歩圏の全員、既存駅は現在の利用者のうち1路線分の取り分
   // 新駅では、買い物・外食客が今より増える分を上乗せする
   st.forEach((q, i) => { if (stopOf(q.linkedStationCode)) return; const more = pot[i].visit * p.induce; pot[i].visit += more; pot[i].riders += more; });
